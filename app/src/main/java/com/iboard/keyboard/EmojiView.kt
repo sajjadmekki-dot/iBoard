@@ -5,6 +5,7 @@ import android.content.Context
 import android.content.SharedPreferences
 import android.graphics.Color
 import android.graphics.drawable.ColorDrawable
+import android.graphics.drawable.GradientDrawable
 import android.os.Handler
 import android.os.Looper
 import android.view.Gravity
@@ -34,7 +35,7 @@ class EmojiView(
     private val density = resources.displayMetrics.density
     private fun dp(v: Float) = (v * density).toInt()
 
-    private var theme = KbTheme(false)
+    private var theme = KbTheme(false, true)
     private val handler = Handler(Looper.getMainLooper())
     private val title = TextView(context)
     private val grid = GridView(context)
@@ -115,12 +116,16 @@ class EmojiView(
         }
         bar.addView(del, LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.MATCH_PARENT))
 
-        setDark(false)
+        setStyle(false, true)
     }
 
-    fun setDark(dark: Boolean) {
-        theme = KbTheme(dark)
-        setBackgroundColor(theme.bg)
+    fun setStyle(dark: Boolean, modern: Boolean) {
+        theme = KbTheme(dark, modern)
+        val r = if (modern) 26f * density else 0f
+        background = GradientDrawable().apply {
+            setColor(theme.bg)
+            cornerRadii = floatArrayOf(r, r, r, r, 0f, 0f, 0f, 0f)
+        }
         title.setTextColor(theme.subText)
         abc.setTextColor(theme.text)
         del.setTextColor(theme.text)

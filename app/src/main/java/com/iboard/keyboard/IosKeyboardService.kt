@@ -20,9 +20,28 @@ class IosKeyboardService : InputMethodService(), KeyboardView.Listener, EmojiVie
     private var kb: KeyboardView? = null
     private var emojiView: EmojiView? = null
 
+    // Settings change → keyboard updates live (same process as the settings screen)
+    private val prefListener = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
+        if (key != Prefs.RECENT && key != Prefs.LANG) applyConfig()
+    }
+
     override fun onCreate() {
         super.onCreate()
         prefs = Prefs.get(this)
+        prefs.registerOnSharedPreferenceChangeListener(prefListener)
+    }
+
+    override fun onDestroy() {
+        prefs.unregisterOnSharedPreferenceChangeListener(prefListener)
+        super.onDestroy()
+    }
+
+    private fun applyConfig() {
+        val cfg = KbConfig.load(prefs)
+        val dark = isDark()
+        kb?.applyConfig(cfg)
+        kb?.setDark(dark)
+        emojiView?.setStyle(dark, cfg.modern)
     }
 
     private fun isDark() =
@@ -34,10 +53,10 @@ class IosKeyboardService : InputMethodService(), KeyboardView.Listener, EmojiVie
         val dark = isDark()
         val root = FrameLayout(this)
         val k = KeyboardView(this, this)
+        k.applyConfig(KbConfig.load(prefs))
         k.setDark(dark)
         k.setLanguage(if (prefs.getString(Prefs.LANG, "en") == "ar") Lang.AR else Lang.EN)
         val e = EmojiView(this, this, prefs)
-        e.setDark(dark)
 
         root.addView(k, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
         val lp = FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
@@ -58,6 +77,7 @@ class IosKeyboardService : InputMethodService(), KeyboardView.Listener, EmojiVie
         }
         kb = k
         emojiView = e
+        applyConfig()
         return root
     }
 
@@ -75,11 +95,7 @@ class IosKeyboardService : InputMethodService(), KeyboardView.Listener, EmojiVie
     override fun onStartInputView(info: EditorInfo, restarting: Boolean) {
         super.onStartInputView(info, restarting)
         val k = kb ?: return
-        val dark = isDark()
-        k.setDark(dark)
-        emojiView?.setDark(dark)
-        k.soundOn = prefs.getBoolean(Prefs.SOUND, true)
-        k.hapticOn = prefs.getBoolean(Prefs.HAPTIC, true)
+        applyConfig()
         hideEmoji()
 
         val type = info.inputType

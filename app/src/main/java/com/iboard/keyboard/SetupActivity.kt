@@ -2,6 +2,7 @@ package com.iboard.keyboard
 
 import android.app.Activity
 import android.content.Intent
+import android.content.SharedPreferences
 import android.graphics.Typeface
 import android.os.Bundle
 import android.provider.Settings
@@ -10,25 +11,33 @@ import android.view.inputmethod.InputMethodManager
 import android.widget.Button
 import android.widget.EditText
 import android.widget.LinearLayout
+import android.widget.RadioButton
+import android.widget.RadioGroup
 import android.widget.ScrollView
+import android.widget.SeekBar
 import android.widget.Switch
 import android.widget.TextView
 
 class SetupActivity : Activity() {
 
     private lateinit var status: TextView
+    private lateinit var prefs: SharedPreferences
+    private var density = 1f
+    private fun dp(v: Int) = (v * density).toInt()
 
-    @Suppress("UseSwitchCompatOrMaterialCode")
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        val prefs = Prefs.get(this)
-        val d = resources.displayMetrics.density
-        fun dp(v: Int) = (v * d).toInt()
+        prefs = Prefs.get(this)
+        density = resources.displayMetrics.density
+        build()
+    }
 
+    @Suppress("UseSwitchCompatOrMaterialCode")
+    private fun build() {
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             layoutDirection = View.LAYOUT_DIRECTION_RTL
-            setPadding(dp(20), dp(24), dp(20), dp(32))
+            setPadding(dp(20), dp(24), dp(20), dp(48))
         }
         val scroll = ScrollView(this).apply {
             fitsSystemWindows = true
@@ -55,53 +64,152 @@ class SetupActivity : Activity() {
         })
         root.addView(Button(this).apply {
             text = "٢) اختيار iBoard ككيبورد أساسي"
-            setOnClickListener {
-                getSystemService(InputMethodManager::class.java)?.showInputMethodPicker()
-            }
+            setOnClickListener { getSystemService(InputMethodManager::class.java)?.showInputMethodPicker() }
         })
         root.addView(EditText(this).apply {
-            hint = "اكتب هنا للتجربة…"
+            hint = "اكتب هنا للتجربة… (التغييرات تطبّق مباشرة)"
             minLines = 2
         })
 
-        fun sw(label: String, key: String) = Switch(this).apply {
-            text = label
-            textSize = 16f
-            isChecked = prefs.getBoolean(key, true)
-            setPadding(0, dp(12), 0, dp(12))
-            setOnCheckedChangeListener { _, checked -> prefs.edit().putBoolean(key, checked).apply() }
-        }
-        root.addView(TextView(this).apply {
-            text = "الإعدادات"
-            textSize = 18f
-            setTypeface(typeface, Typeface.BOLD)
-            setPadding(0, dp(20), 0, dp(4))
+        // ---------------- الشكل ----------------
+        root.addView(header("الشكل"))
+        val modernNow = prefs.getString(Prefs.STYLE, "modern") != "classic"
+        root.addView(radio(
+            listOf("الحديث – مثل آيفونك (iOS 26)", "الكلاسيكي (iOS 18)"),
+            if (modernNow) 0 else 1
+        ) { i ->
+            prefs.edit().putString(Prefs.STYLE, if (i == 0) "modern" else "classic")
+                .putInt(Prefs.RADIUS, -1).apply()
+            recreate()
         })
-        root.addView(sw("صوت النقر", Prefs.SOUND))
-        root.addView(sw("الاهتزاز عند الكتابة", Prefs.HAPTIC))
-        root.addView(sw("حرف كبير تلقائي بأول الجملة", Prefs.AUTOCAP))
-        root.addView(sw("مسافتين = نقطة", Prefs.DOUBLE_SPACE))
 
-        root.addView(TextView(this).apply {
-            textSize = 14f
-            setPadding(0, dp(20), 0, 0)
-            text = """
+        root.addView(slider("ارتفاع الكيبورد", Prefs.HEIGHT, 70, 140, 100) { "$it%" })
+        root.addView(slider("عرض الأزرار (المسافة بينها)", Prefs.GAP, 20, 100, 60) {
+            "%.1f".format(it / 10f)
+        })
+        val defR = (KbConfig.defaultRadius(modernNow) * 10).toInt()
+        root.addView(slider("استدارة حواف الأزرار", Prefs.RADIUS, 0, 160, defR, storedDefault = -1) {
+            "%.1f".format(it / 10f)
+        })
+        root.addView(slider("حجم الحروف", Prefs.FONT, 70, 140, 100) { "$it%" })
+
+        // ---------------- الحروف المنبثقة ----------------
+        root.addView(header("الحروف المنبثقة"))
+        root.addView(switch("إظهار فقاعة الحرف عند الضغط", Prefs.POPUP, true))
+        root.addView(slider("سرعة ظهور الحروف الإضافية (ضغطة مطولة)", Prefs.LONGPRESS, 150, 700, 300) {
+            "$it ms"
+        })
+        root.addView(note("أقل رقم = أسرع. الآيفون تقريباً 300."))
+
+        // ---------------- اللمس والصوت ----------------
+        root.addView(header("الاهتزاز والصوت"))
+        root.addView(radio(
+            listOf("بدون اهتزاز", "خفيف (مثل الآيفون)", "متوسط", "قوي"),
+            prefs.getInt(Prefs.HAPTIC_LEVEL, 1)
+        ) { i -> prefs.edit().putInt(Prefs.HAPTIC_LEVEL, i).apply() })
+        root.addView(switch("صوت النقر", Prefs.SOUND, true))
+
+        // ---------------- الكتابة ----------------
+        root.addView(header("الكتابة"))
+        root.addView(switch("حرف كبير تلقائي بأول الجملة", Prefs.AUTOCAP, true))
+        root.addView(switch("مسافتين = نقطة", Prefs.DOUBLE_SPACE, true))
+        root.addView(switch("إظهار زر المايك 🎤", Prefs.MIC, true))
+
+        root.addView(Button(this).apply {
+            text = "إرجاع الإعدادات الافتراضية"
+            setOnClickListener {
+                val e = prefs.edit()
+                Prefs.ALL_SETTINGS.forEach { e.remove(it) }
+                e.apply()
+                recreate()
+            }
+        })
+
+        root.addView(note(
+            """
 طريقة الاستخدام:
-• 🌐 الكرة الأرضية: تبديل عربي / English (ضغطة مطولة = اختيار كيبورد آخر)
+• 🌐 تبديل عربي / English (ضغطة مطولة = اختيار كيبورد آخر)
 • ⇧ ضغطتين سريعتين = Caps Lock
-• اضغط مطولاً على المسافة واسحب = تحريك المؤشر (Trackpad)
+• اضغط مطولاً على المسافة واسحب = تحريك المؤشر
+• زر التشكيل جنب المسافة: ضغطة = تنوين، مطولاً = كل الحركات
 • ضغطة مطولة على الحروف = حروف إضافية:
-   ا ← أ إ آ   |   ي ← ئ ى   |   ه ← ة   |   ل ← لا
-   ك ← گ   ج ← چ   ب ← پ   ف ← ڤ
-   ذ ← التشكيل (َ ُ ِ ّ ْ ً ٌ ٍ)
-• ضغطة مطولة على أرقام العربي = الأرقام الإنكليزية
+   ا ← أ إ آ   |   ي ← ئ ى   |   ء ← ئ ؤ أ إ   |   ل ← لا
+   ك ← گ   ج ← چ   ب ← پ   ف ← ڤ   ز ← ژ
 • اسحب من 123 إلى رمز واترك = يكتبه ويرجع للحروف
-• مسافتين بسرعة = نقطة ومسافة
 • مطولاً على حذف = يحذف حرف حرف ثم كلمة كلمة
             """.trimIndent()
-        })
+        ))
 
         setContentView(scroll)
+    }
+
+    private fun header(t: String) = TextView(this).apply {
+        text = t
+        textSize = 19f
+        setTypeface(typeface, Typeface.BOLD)
+        setPadding(0, dp(26), 0, dp(6))
+    }
+
+    private fun note(t: String) = TextView(this).apply {
+        text = t
+        textSize = 13f
+        alpha = 0.7f
+        setPadding(0, dp(4), 0, dp(8))
+    }
+
+    @Suppress("UseSwitchCompatOrMaterialCode")
+    private fun switch(label: String, key: String, def: Boolean) = Switch(this).apply {
+        text = label
+        textSize = 16f
+        isChecked = prefs.getBoolean(key, def)
+        setPadding(0, dp(10), 0, dp(10))
+        setOnCheckedChangeListener { _, checked -> prefs.edit().putBoolean(key, checked).apply() }
+    }
+
+    /** A labelled SeekBar that writes an Int pref live while dragging. */
+    private fun slider(
+        label: String, key: String, min: Int, max: Int, def: Int,
+        storedDefault: Int = def, fmt: (Int) -> String
+    ): View {
+        val box = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(0, dp(8), 0, dp(4))
+        }
+        val title = TextView(this).apply { textSize = 16f }
+        val stored = prefs.getInt(key, storedDefault)
+        val start = (if (stored == storedDefault) def else stored).coerceIn(min, max)
+        title.text = "$label: ${fmt(start)}"
+        val bar = SeekBar(this).apply {
+            this.min = min
+            this.max = max
+            progress = start
+            setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+                override fun onProgressChanged(sb: SeekBar, value: Int, fromUser: Boolean) {
+                    title.text = "$label: ${fmt(value)}"
+                    if (fromUser) prefs.edit().putInt(key, value).apply()
+                }
+                override fun onStartTrackingTouch(sb: SeekBar) {}
+                override fun onStopTrackingTouch(sb: SeekBar) {}
+            })
+        }
+        box.addView(title)
+        box.addView(bar)
+        return box
+    }
+
+    private fun radio(options: List<String>, selected: Int, onPick: (Int) -> Unit): View {
+        val g = RadioGroup(this)
+        options.forEachIndexed { i, o ->
+            g.addView(RadioButton(this).apply {
+                id = View.generateViewId()
+                text = o
+                textSize = 16f
+                isChecked = i == selected
+                setPadding(dp(6), dp(8), dp(6), dp(8))
+                setOnClickListener { onPick(i) }
+            })
+        }
+        return g
     }
 
     override fun onResume() {

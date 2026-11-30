@@ -20,7 +20,7 @@ class Key(
     val rect = RectF()
 }
 
-class Row(val keys: List<Key>, val anchorEnds: Boolean = false)
+class Row(val keys: List<Key>, val anchorEnds: Boolean = false, val leftAlign: Boolean = false)
 
 class Page(val rows: List<Row>, val columns: Float, val numpad: Boolean = false)
 
@@ -41,20 +41,23 @@ object Layouts {
     )
 
     private val arAlts = mapOf(
-        "ا" to "أ إ آ ٱ",
+        "ا" to "أ إ آ ٱ ء",
         "ي" to "ئ ى",
+        "ى" to "ي ئ",
         "و" to "ؤ",
         "ه" to "ة",
-        "ء" to "ئ ؤ أ إ",
+        "ة" to "ه",
+        "ء" to "ئ ؤ أ إ آ",
         "ل" to "لا لأ لإ لآ",
         "ك" to "گ",
         "ف" to "ڤ",
         "ج" to "چ",
         "ب" to "پ",
-        "ز" to "ژ",
-        // التشكيل: ضغطة مطولة على ذ
-        "ذ" to "َ ُ ِ ّ ْ ً ٌ ٍ"
+        "ز" to "ژ"
     )
+
+    /** زر التشكيل بجانب المسافة (مثل الآيفون) */
+    private val HARAKAT = listOf(0x64E, 0x64F, 0x650, 0x651, 0x652, 0x64C, 0x64D, 0x670).joinToString(" ") { it.toChar().toString() }
 
     private val symAlts = mapOf(
         "0" to "°",
@@ -100,17 +103,17 @@ object Layouts {
                 listOf(Key(KT.SHIFT, weight = 1.3f)) + chars("z x c v b n m", enAlts) + Key(KT.DELETE, weight = 1.3f),
                 anchorEnds = true
             ),
-            bottom(Lang.EN, true, field, 1f)
+            bottom(Lang.EN, true, field)
         ), 10f
     )
 
     private fun arLetters(field: Field) = Page(
         listOf(
             Row(chars("ض ص ث ق ف غ ع ه خ ح ج", arAlts)),
-            Row(chars("ش س ي ب ل ا ت ن م ك ط", arAlts)),
-            Row(chars("ذ ء ؤ ر ى ة و ز ظ د", arAlts) + Key(KT.DELETE, weight = 1.5f)),
-            bottom(Lang.AR, true, field, 1.15f)
-        ), 11.5f
+            Row(chars("ش س ي ب ل ا ت ن م ك ة", arAlts)),
+            Row(chars("ء ظ ط ذ د ز ر و ى", arAlts) + Key(KT.DELETE, weight = 1.45f), leftAlign = true),
+            bottom(Lang.AR, true, field)
+        ), 11f
     )
 
     private fun punctRow(lang: Lang, first: Key): Row {
@@ -130,7 +133,7 @@ object Layouts {
                 Row(digits),
                 Row(chars(row2, symAlts)),
                 punctRow(lang, Key(KT.TO_SYM, "#+=", weight = 1.3f)),
-                bottom(lang, false, field, 1f)
+                bottom(lang, false, field)
             ), 10f
         )
     }
@@ -142,24 +145,28 @@ object Layouts {
                 Row(chars(listOf("[", "]", "{", "}", "#", "%", "^", "*", "+", "="), symAlts)),
                 Row(chars(listOf("_", "\\", "|", "~", "<", ">", "€", "£", "¥", "•"), symAlts)),
                 punctRow(lang, Key(KT.TO_NUM, if (ar) "١٢٣" else "123", weight = 1.3f)),
-                bottom(lang, false, field, 1f)
+                bottom(lang, false, field)
             ), 10f
         )
     }
 
-    private fun bottom(lang: Lang, letters: Boolean, field: Field, s: Float): Row {
+    private fun bottom(lang: Lang, letters: Boolean, field: Field): Row {
         val ar = lang == Lang.AR
-        val mode = if (letters) Key(KT.TO_NUM, if (ar) "١٢٣" else "123", weight = 1.35f * s)
-        else Key(KT.TO_LETTERS, if (ar) "أبج" else "ABC", weight = 1.35f * s)
-        val emoji = Key(KT.EMOJI, weight = 1.35f * s)
-        val ret = Key(KT.RETURN, weight = 2.6f * s)
-        val keys = when (field) {
-            Field.EMAIL -> listOf(mode, emoji, Key(KT.SPACE, weight = 0f), ch("@", w = s), ch(".", w = s), ret)
-            Field.URL -> listOf(
-                mode, emoji, ch(".", w = 1.1f * s), ch("/", w = 1.1f * s),
+        val arLetters = ar && letters
+        val fw = if (arLetters) 1.45f else 1.25f
+        val rw = if (arLetters) 3.1f else 2.55f
+        val mode = if (letters) Key(KT.TO_NUM, if (ar) "١٢٣" else "123", weight = fw)
+        else Key(KT.TO_LETTERS, if (ar) "أبج" else "ABC", weight = fw)
+        val emoji = Key(KT.EMOJI, weight = fw)
+        val ret = Key(KT.RETURN, weight = rw)
+        val keys = when {
+            field == Field.EMAIL -> listOf(mode, emoji, Key(KT.SPACE, weight = 0f), ch("@"), ch("."), ret)
+            field == Field.URL -> listOf(
+                mode, emoji, ch(".", w = 1.1f), ch("/", w = 1.1f),
                 Key(KT.CHAR, ".com", listOf(".com", ".net", ".org", ".edu", ".io", ".iq"), weight = 0f),
                 ret
             )
+            arLetters -> listOf(mode, emoji, Key(KT.SPACE, weight = 0f), ch(0x64B.toChar().toString(), HARAKAT, fw), ret)
             else -> listOf(mode, emoji, Key(KT.SPACE, weight = 0f), ret)
         }
         return Row(keys)

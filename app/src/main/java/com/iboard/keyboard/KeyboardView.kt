@@ -48,20 +48,24 @@ class KeyboardView(context: Context, private val listener: Listener) : View(cont
     private fun dp(v: Float) = v * density
 
     // ---------- geometry ----------
-    val headroomPx = dp(64f)
-    private val topPad = dp(8f)
-    private val botPad = dp(4f)
-    private val side = dp(3f)
-    private val gap = dp(6f)
-    private val radius = dp(5.5f)
+    val headroomPx = dp(72f)
+    private var cfg = KbConfig(true, 100, 6f, 8.5f, 100, true, 300L, 1, true, true)
+    private val modern get() = cfg.modern
     private val landscape get() = resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
-    private val contentH get() = if (landscape) dp(172f) else dp(218f)
-    private val stripH get() = if (landscape) dp(34f) else dp(46f)
+    private val topPad get() = if (landscape) dp(6f) else if (modern) dp(14f) else dp(8f)
+    private val botPad get() = dp(5f)
+    private val side get() = if (modern) dp(6.5f) else dp(3f)
+    private val gap get() = dp(cfg.gapDp)
+    private val radius get() = dp(cfg.radiusDp)
+    private val letterVGap get() = if (landscape) dp(6f) else dp(11f)
+    private val baseKeyH get() = if (landscape) dp(33f) else if (modern) dp(43f) else dp(42f)
+    private val contentH get() = topPad + botPad + (4 * baseKeyH + 3 * letterVGap) * cfg.heightPct / 100f
+    private val stripH get() = if (landscape) dp(34f) else if (modern) dp(50f) else dp(46f)
+    private val font get() = cfg.fontPct / 100f
+    private val panelR get() = if (modern) dp(26f) else 0f
     private var bottomInset = 0
 
     // ---------- state ----------
-    var soundOn = true
-    var hapticOn = true
     var lang = Lang.EN
         private set
     private var forceEn = false
@@ -73,7 +77,7 @@ class KeyboardView(context: Context, private val listener: Listener) : View(cont
     private var shift = Shift.OFF
     private var lastShiftTap = 0L
     private var returnAction = EditorInfo.IME_ACTION_NONE
-    private var theme = KbTheme(false)
+    private var theme = KbTheme(false, true)
     private var page: Page = Layouts.build(pageType, lang, field, false, false)
     private var keys: List<Key> = page.rows.flatMap { it.keys }
     private val globeKey = Key(KT.GLOBE)
@@ -82,6 +86,8 @@ class KeyboardView(context: Context, private val listener: Listener) : View(cont
     // ---------- paints ----------
     private val keyPaint = Paint(Paint.ANTI_ALIAS_FLAG)
     private val balloonPaint = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val edgePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE }
+    private val panelRadii = FloatArray(8)
     private val textPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         textAlign = Paint.Align.CENTER
         typeface = Typeface.create(Typeface.DEFAULT, Typeface.NORMAL)
@@ -154,7 +160,6 @@ class KeyboardView(context: Context, private val listener: Listener) : View(cont
     }
 
     init {
-        balloonPaint.setShadowLayer(dp(3f), 0f, dp(1f), 0x50000000)
         isHapticFeedbackEnabled = false
     }
 
@@ -164,8 +169,16 @@ class KeyboardView(context: Context, private val listener: Listener) : View(cont
 
     fun setDark(dark: Boolean) {
         if (theme.dark != dark) {
-            theme = KbTheme(dark); invalidate()
+            theme = KbTheme(dark, cfg.modern); invalidate()
         }
+    }
+
+    fun applyConfig(c: KbConfig) {
+        cfg = c
+        theme = KbTheme(theme.dark, c.modern)
+        requestLayout()
+        layoutKeys()
+        invalidate()
     }
 
     fun setLanguage(l: Lang) {
@@ -250,8 +263,7 @@ class KeyboardView(context: Context, private val listener: Listener) : View(cont
         val rows = p.rows.size
         val vGap = when {
             p.numpad -> dp(7f)
-            landscape -> dp(6f)
-            else -> dp(11f)
+            else -> letterVGap * cfg.heightPct / 100f
         }
         val sp = if (p.numpad) dp(6f) else side
         val keyH = (contentH - topPad - botPad - (rows - 1) * vGap) / rows
@@ -274,6 +286,15 @@ class KeyboardView(context: Context, private val listener: Listener) : View(cont
                     k.rect.set(x, y, x + kwid, y + keyH)
                     x += kwid + gap
                 }
+            } else if (row.leftAlign && n >= 2) {
+                var x = sp
+                for (k in ks.subList(0, n - 1)) {
+                    val kwid = kw(k)
+                    k.rect.set(x, y, x + kwid, y + keyH)
+                    x += kwid + gap
+                }
+                val last = ks.last()
+                last.rect.set(w - sp - kw(last), y, w - sp, y + keyH)
             } else if (row.anchorEnds && n >= 3) {
                 val first = ks.first()
                 val last = ks.last()
@@ -309,7 +330,23 @@ class KeyboardView(context: Context, private val listener: Listener) : View(cont
     override fun onDraw(c: Canvas) {
         val w = width.toFloat()
         keyPaint.color = theme.bg
-        c.drawRect(0f, headroomPx, w, height.toFloat(), keyPaint)
+        if (modern) {
+            val pr = panelR
+            for (i in 0 until 4) panelRadii[i] = pr
+            for (i in 4 until 8) panelRadii[i] = 0f
+            path.reset()
+            tmpRect.set(0f, headroomPx, w, height.toFloat() + pr)
+            path.addRoundRect(tmpRect, panelRadii, Path.Direction.CW)
+            c.drawPath(path, keyPaint)
+            edgePaint.color = theme.edge
+            edgePaint.strokeWidth = dp(1f)
+            tmpRect.set(dp(0.5f), headroomPx + dp(0.5f), w - dp(0.5f), height.toFloat() + pr)
+            path.reset()
+            path.addRoundRect(tmpRect, panelRadii, Path.Direction.CW)
+            c.drawPath(path, edgePaint)
+        } else {
+            c.drawRect(0f, headroomPx, w, height.toFloat(), keyPaint)
+        }
 
         val preview = previewTouch()
         val pressed = HashSet<Key>()
@@ -321,7 +358,7 @@ class KeyboardView(context: Context, private val listener: Listener) : View(cont
         val gAlpha = if (globeKey in pressed) 0x66 else 0xFF
         drawGlobe(c, globeKey.rect.centerX() - dp(2f), globeKey.rect.centerY() - dp(3f), withAlpha(theme.icon, gAlpha))
         val mAlpha = if (micKey in pressed) 0x66 else 0xFF
-        drawMic(c, micKey.rect.centerX() + dp(2f), micKey.rect.centerY() - dp(3f), withAlpha(theme.icon, mAlpha))
+        if (cfg.showMic) drawMic(c, micKey.rect.centerX() + dp(2f), micKey.rect.centerY() - dp(3f), withAlpha(theme.icon, mAlpha))
 
         val alt = touches.values.firstOrNull { it.altIndex >= 0 }
         if (alt != null) drawAlts(c, alt)
@@ -331,7 +368,7 @@ class KeyboardView(context: Context, private val listener: Listener) : View(cont
     private fun withAlpha(color: Int, a: Int) = (color and 0x00FFFFFF) or (a shl 24)
 
     private fun previewTouch(): Touch? {
-        if (trackpad || page.numpad) return null
+        if (trackpad || page.numpad || !cfg.popup) return null
         return touches.values.lastOrNull { t ->
             val k = t.key
             k != null && k.type == KT.CHAR && t.altIndex < 0 && k.label.length <= 2
@@ -341,7 +378,7 @@ class KeyboardView(context: Context, private val listener: Listener) : View(cont
     private fun displayLabel(s: String): String {
         val up = s.length == 1 && effLang == Lang.EN && pageType == PageType.LETTERS && shift != Shift.OFF
         val t = if (up) s.uppercase() else s
-        return if (t.length == 1 && t[0] in 'ً'..'ْ') "ـ$t" else t
+        return if (t.length == 1 && (t[0].code in 0x64B..0x652 || t[0].code == 0x670)) "\u25CC$t" else t
     }
 
     private fun returnInfo(): Triple<String, Boolean, Boolean> { // label, blue, search icon
@@ -362,23 +399,23 @@ class KeyboardView(context: Context, private val listener: Listener) : View(cont
         val r = k.rect
         var fg = theme.text
         val fill: Int = when (k.type) {
-            KT.CHAR -> if (pressed && !hasBalloon) theme.fn else theme.key
-            KT.SPACE -> if (pressed) theme.fn else theme.key
-            KT.SHIFT -> if (shift != Shift.OFF || pressed) theme.key else theme.fn
+            KT.CHAR -> if (pressed && !hasBalloon) theme.keyPressed else theme.key
+            KT.SPACE -> if (pressed) theme.keyPressed else theme.key
+            KT.SHIFT -> if (shift != Shift.OFF) theme.key else if (pressed) theme.fnPressed else theme.fn
             KT.RETURN -> {
                 if (returnInfo().second) {
                     if (!pressed) fg = Color.WHITE
-                    if (pressed) theme.key else theme.blue
-                } else if (pressed) theme.key else theme.fn
+                    if (pressed) theme.fnPressed else theme.blue
+                } else if (pressed) theme.fnPressed else theme.fn
             }
-            KT.DELETE -> if (page.numpad) (if (pressed) theme.fn else Color.TRANSPARENT)
-            else if (pressed) theme.key else theme.fn
-            else -> if (pressed) theme.key else theme.fn
+            KT.DELETE -> if (page.numpad) (if (pressed) theme.keyPressed else Color.TRANSPARENT)
+            else if (pressed) theme.fnPressed else theme.fn
+            else -> if (pressed) theme.fnPressed else theme.fn
         }
-        val rad = if (page.numpad) dp(7f) else radius
+        val rad = if (page.numpad) max(radius, dp(7f)) else radius
         if (Color.alpha(fill) != 0) {
             keyPaint.color = theme.shadow
-            tmpRect.set(r.left, r.top + dp(1f), r.right, r.bottom + dp(1f))
+            tmpRect.set(r.left, r.top + dp(if (modern) 0.8f else 1f), r.right, r.bottom + dp(if (modern) 0.8f else 1f))
             c.drawRoundRect(tmpRect, rad, rad, keyPaint)
             keyPaint.color = fill
             c.drawRoundRect(r, rad, rad, keyPaint)
@@ -392,9 +429,9 @@ class KeyboardView(context: Context, private val listener: Listener) : View(cont
             KT.CHAR -> {
                 if (page.numpad) {
                     if (k.sub.isEmpty()) {
-                        drawText(c, k.label, cx, cy, if (k.label.length > 1) dp(20f) else dp(27f), fg)
+                        drawText(c, k.label, cx, cy, (if (k.label.length > 1) dp(20f) else dp(27f)) * font, fg)
                     } else {
-                        drawText(c, k.label, cx, cy - dp(6f), dp(27f), fg)
+                        drawText(c, k.label, cx, cy - dp(6f), dp(27f) * font, fg)
                         subPaint.textSize = dp(10.5f)
                         subPaint.color = fg
                         val fm = subPaint.fontMetrics
@@ -405,22 +442,33 @@ class KeyboardView(context: Context, private val listener: Listener) : View(cont
                     val lower = label.length == 1 && label[0].isLowerCase()
                     val size = when {
                         label.length > 2 -> dp(17f)
-                        ar && pageType == PageType.LETTERS -> dp(22f)
-                        else -> dp(24f)
-                    }
+                        ar && pageType == PageType.LETTERS -> dp(if (modern) 25f else 22f)
+                        else -> dp(if (modern) 25f else 24f)
+                    } * font
                     drawText(c, label, cx, if (lower) cy - dp(2f) else cy, size, fg, r.width() - dp(4f))
                 }
             }
             KT.SHIFT -> drawShift(c, cx, cy, shift != Shift.OFF, shift == Shift.LOCK, fg)
             KT.DELETE -> drawDelete(c, cx, cy, fg)
             KT.EMOJI -> drawEmojiIcon(c, cx, cy, fg)
-            KT.SPACE -> drawText(c, if (ar) "مسافة" else "space", cx, cy, dp(16f), fg)
+            KT.SPACE -> {
+                if (modern) {
+                    // iOS 26: empty space bar + small language mark in the corner
+                    textPaint.textSize = dp(11f) * font
+                    textPaint.color = theme.subText
+                    c.drawText(if (ar) "ع" else "EN", r.right - dp(14f), r.bottom - dp(7f), textPaint)
+                } else drawText(c, if (ar) "مسافة" else "space", cx, cy, dp(16f) * font, fg)
+            }
             KT.RETURN -> {
                 val (label, _, search) = returnInfo()
-                if (search) drawSearch(c, cx, cy, fg)
-                else drawText(c, label, cx, cy, dp(16f), fg, r.width() - dp(8f))
+                val plain = returnAction == EditorInfo.IME_ACTION_NONE || returnAction == EditorInfo.IME_ACTION_UNSPECIFIED
+                when {
+                    search -> drawSearch(c, cx, cy, fg)
+                    modern && plain -> drawReturnArrow(c, cx, cy, fg)
+                    else -> drawText(c, label, cx, cy, dp(16f) * font, fg, r.width() - dp(8f))
+                }
             }
-            KT.TO_NUM, KT.TO_SYM, KT.TO_LETTERS -> drawText(c, k.label, cx, cy, dp(16f), fg, r.width() - dp(6f))
+            KT.TO_NUM, KT.TO_SYM, KT.TO_LETTERS -> drawText(c, k.label, cx, cy, dp(17f) * font, fg, r.width() - dp(6f))
             else -> {}
         }
     }
@@ -439,7 +487,7 @@ class KeyboardView(context: Context, private val listener: Listener) : View(cont
     /** The iOS "balloon" key preview. */
     private fun drawBalloon(c: Canvas, k: Key) {
         val r = k.rect
-        val headH = if (landscape) dp(44f) else dp(54f)
+        val headH = min(r.height() * 1.25f + dp(2f), r.top - dp(6f))
         val headW = max(r.width() + dp(22f), r.width() * 1.5f)
         var bl = r.centerX() - headW / 2f
         var br = bl + headW
@@ -447,7 +495,7 @@ class KeyboardView(context: Context, private val listener: Listener) : View(cont
         if (br > width - dp(1f)) { br = width - dp(1f); bl = br - headW }
         val hb = r.top - dp(4f)
         val bt = hb - headH
-        val rr = dp(10f)
+        val rr = if (modern) dp(13f) else dp(10f)
         val kr = radius
         val p = path
         p.reset()
@@ -467,7 +515,10 @@ class KeyboardView(context: Context, private val listener: Listener) : View(cont
         p.close()
         balloonPaint.color = theme.key
         c.drawPath(p, balloonPaint)
-        drawText(c, displayLabel(k.label), (bl + br) / 2f, bt + headH / 2f + dp(2f), dp(34f), theme.text, headW - dp(8f))
+        edgePaint.color = theme.balloonEdge
+        edgePaint.strokeWidth = dp(0.8f)
+        c.drawPath(p, edgePaint)
+        drawText(c, displayLabel(k.label), (bl + br) / 2f, bt + headH / 2f + dp(2f), dp(34f) * font, theme.text, headW - dp(8f))
     }
 
     private fun openAlts(t: Touch) {
@@ -498,6 +549,9 @@ class KeyboardView(context: Context, private val listener: Listener) : View(cont
         p.op(path2, Path.Op.UNION)
         balloonPaint.color = theme.key
         c.drawPath(p, balloonPaint)
+        edgePaint.color = theme.balloonEdge
+        edgePaint.strokeWidth = dp(0.8f)
+        c.drawPath(p, edgePaint)
         for (i in k.alts.indices) {
             val l = altRect.left + altPad + i * altCellW
             tmpRect.set(l, altRect.top + dp(5f), l + altCellW, altRect.bottom - dp(5f))
@@ -594,6 +648,25 @@ class KeyboardView(context: Context, private val listener: Listener) : View(cont
         c.drawCircle(cx + dp(3.5f), cy - dp(2.8f), dp(1.4f), iconPaint)
     }
 
+    private fun drawReturnArrow(c: Canvas, cx: Float, cy: Float, color: Int) {
+        stroke(color, dp(1.7f))
+        val w = dp(21f)
+        val h = dp(9f)
+        val l = cx - w / 2f
+        val t = cy - h / 2f - dp(2f)
+        path.reset()
+        path.moveTo(l, t)
+        path.lineTo(l, t + h)
+        path.lineTo(l + w, t + h)
+        c.drawPath(path, iconPaint)
+        val a = dp(5f)
+        path.reset()
+        path.moveTo(l + w - a, t + h - a)
+        path.lineTo(l + w, t + h)
+        path.lineTo(l + w - a, t + h + a)
+        c.drawPath(path, iconPaint)
+    }
+
     private fun drawSearch(c: Canvas, cx: Float, cy: Float, color: Int) {
         stroke(color, dp(2f))
         c.drawCircle(cx - dp(2f), cy - dp(2f), dp(6.5f), iconPaint)
@@ -625,7 +698,7 @@ class KeyboardView(context: Context, private val listener: Listener) : View(cont
         if (y < headroomPx) return null
         if (y >= headroomPx + contentH) {
             if (globeKey.rect.contains(x, y)) return globeKey
-            if (micKey.rect.contains(x, y)) return micKey
+            if (cfg.showMic && micKey.rect.contains(x, y)) return micKey
             return null
         }
         var best: Key? = null
@@ -659,7 +732,7 @@ class KeyboardView(context: Context, private val listener: Listener) : View(cont
             key = k; downX = x; downY = y; lastX = x; lastY = y
         }
         touches[id] = t
-        feedback(k)
+        invalidate()
         when (k.type) {
             KT.SHIFT -> tapShift()
             KT.DELETE -> {
@@ -680,12 +753,13 @@ class KeyboardView(context: Context, private val listener: Listener) : View(cont
                 t.key = null
                 t.fromMode = true
             }
-            KT.CHAR -> if (k.alts.size > 1) scheduleLong(t, 380L)
-            KT.SPACE -> scheduleLong(t, 450L)
+            KT.CHAR -> if (k.alts.size > 1) scheduleLong(t, cfg.longPressMs)
+            KT.SPACE -> scheduleLong(t, max(400L, cfg.longPressMs + 100L))
             KT.GLOBE -> scheduleLong(t, 500L)
             else -> {}
         }
         invalidate()
+        feedback(k)
     }
 
     private fun move(id: Int, x: Float, y: Float) {
@@ -727,7 +801,7 @@ class KeyboardView(context: Context, private val listener: Listener) : View(cont
             if (nk != null && nk !== k && nk.type == KT.CHAR) {
                 cancelLong(t)
                 t.key = nk
-                if (nk.alts.size > 1) scheduleLong(t, 380L)
+                if (nk.alts.size > 1) scheduleLong(t, cfg.longPressMs)
                 invalidate()
             }
         }
@@ -830,7 +904,7 @@ class KeyboardView(context: Context, private val listener: Listener) : View(cont
     // ---------- feedback ----------
     private fun feedback(k: Key) {
         vibrate()
-        if (soundOn) {
+        if (cfg.sound) {
             val fx = when (k.type) {
                 KT.DELETE -> AudioManager.FX_KEYPRESS_DELETE
                 KT.SPACE -> AudioManager.FX_KEYPRESS_SPACEBAR
@@ -842,9 +916,14 @@ class KeyboardView(context: Context, private val listener: Listener) : View(cont
     }
 
     private fun vibrate() {
-        if (!hapticOn) return
+        val effect = when (cfg.haptic) {
+            1 -> VibrationEffect.EFFECT_TICK
+            2 -> VibrationEffect.EFFECT_CLICK
+            3 -> VibrationEffect.EFFECT_HEAVY_CLICK
+            else -> return
+        }
         try {
-            vibrator?.vibrate(VibrationEffect.createPredefined(VibrationEffect.EFFECT_TICK))
+            vibrator?.vibrate(VibrationEffect.createPredefined(effect))
         } catch (_: Exception) {
         }
     }
