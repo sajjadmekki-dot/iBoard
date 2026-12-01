@@ -42,6 +42,7 @@ class KeyboardView(context: Context, private val listener: Listener) : View(cont
         fun onMic()
         fun onGlobeLongPress()
         fun onLanguageChanged(lang: Lang)
+        fun onSuggestion(index: Int)
     }
 
     private val density = resources.displayMetrics.density
@@ -49,7 +50,13 @@ class KeyboardView(context: Context, private val listener: Listener) : View(cont
 
     // ---------- geometry ----------
     val headroomPx = dp(72f)
-    private var cfg = KbConfig(true, 100, 6f, 8.5f, 100, true, 300L, 1, true, true)
+    private var cfg = KbConfig(true, 100, 6f, 8.5f, 100, true, 450L, 1, true, true)
+    private var smartField = true
+    private val showStrip get() = cfg.suggest && smartField && !page.numpad
+    private val sugH get() = if (showStrip) (if (landscape) dp(32f) else dp(40f)) else 0f
+    private val sugKeys = List(3) { Key(KT.SUGGEST, it.toString()) }
+    private var sugTexts: List<String> = emptyList()
+    private var sugStrong = false
     private val modern get() = cfg.modern
     private val landscape get() = resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
     private val topPad get() = if (landscape) dp(6f) else if (modern) dp(14f) else dp(8f)
@@ -59,7 +66,7 @@ class KeyboardView(context: Context, private val listener: Listener) : View(cont
     private val radius get() = dp(cfg.radiusDp)
     private val letterVGap get() = if (landscape) dp(6f) else dp(11f)
     private val baseKeyH get() = if (landscape) dp(33f) else if (modern) dp(43f) else dp(42f)
-    private val contentH get() = topPad + botPad + (4 * baseKeyH + 3 * letterVGap) * cfg.heightPct / 100f
+    private val contentH get() = sugH + topPad + botPad + (4 * baseKeyH + 3 * letterVGap) * cfg.heightPct / 100f
     private val stripH get() = if (landscape) dp(34f) else if (modern) dp(50f) else dp(46f)
     private val font get() = cfg.fontPct / 100f
     private val panelR get() = if (modern) dp(26f) else 0f
@@ -205,6 +212,21 @@ class KeyboardView(context: Context, private val listener: Listener) : View(cont
         rebuild()
     }
 
+    fun isShifted() = shift != Shift.OFF && effLang == Lang.EN
+
+    /** Smart features allowed in this field (not passwords, e-mails, numbers…) */
+    fun setSmartField(on: Boolean) {
+        if (on != smartField) {
+            smartField = on; requestLayout(); layoutKeys(); invalidate()
+        }
+    }
+
+    fun setSuggestions(texts: List<String>?, strongMiddle: Boolean) {
+        sugTexts = texts ?: emptyList()
+        sugStrong = strongMiddle
+        invalidate()
+    }
+
     fun setReturnAction(action: Int) {
         returnAction = action; invalidate()
     }
@@ -261,16 +283,21 @@ class KeyboardView(context: Context, private val listener: Listener) : View(cont
         if (w <= 0f) return
         val p = page
         val rows = p.rows.size
+        val rowsH = contentH - sugH
         val vGap = when {
             p.numpad -> dp(7f)
             else -> letterVGap * cfg.heightPct / 100f
         }
         val sp = if (p.numpad) dp(6f) else side
-        val keyH = (contentH - topPad - botPad - (rows - 1) * vGap) / rows
+        val keyH = (rowsH - topPad - botPad - (rows - 1) * vGap) / rows
         val unit = (w - 2 * sp - (p.columns - 1f) * gap) / p.columns
         fun kw(k: Key) = k.weight * unit + max(0f, k.weight - 1f) * gap
 
-        var y = headroomPx + topPad
+        val sTop = headroomPx + dp(2f)
+        for (i in 0 until 3) {
+            sugKeys[i].rect.set(sp + i * (w - 2 * sp) / 3f, sTop, sp + (i + 1) * (w - 2 * sp) / 3f, sTop + sugH - dp(2f))
+        }
+        var y = headroomPx + sugH + topPad
         for (row in p.rows) {
             val ks = row.keys
             val n = ks.size
@@ -352,6 +379,7 @@ class KeyboardView(context: Context, private val listener: Listener) : View(cont
         val pressed = HashSet<Key>()
         for (t in touches.values) t.key?.let { pressed.add(it) }
 
+        if (showStrip && !trackpad) drawStrip(c, pressed)
         for (k in keys) drawKey(c, k, k in pressed, preview?.key === k)
 
         // bottom strip: globe + mic (like iPhone)
@@ -363,6 +391,29 @@ class KeyboardView(context: Context, private val listener: Listener) : View(cont
         val alt = touches.values.firstOrNull { it.altIndex >= 0 }
         if (alt != null) drawAlts(c, alt)
         else if (preview != null && !trackpad) preview.key?.let { drawBalloon(c, it) }
+    }
+
+    private fun drawStrip(c: Canvas, pressed: Set<Key>) {
+        if (sugTexts.none { it.isNotEmpty() }) return
+        for (i in 0 until 3) {
+            val k = sugKeys[i]
+            val t = sugTexts.getOrNull(i) ?: ""
+            if (t.isEmpty()) continue
+            if (k in pressed) {
+                keyPaint.color = theme.keyPressed
+                c.drawRoundRect(k.rect, dp(10f), dp(10f), keyPaint)
+            }
+            val bold = i == 1 && sugStrong
+            textPaint.typeface = if (bold) Typeface.DEFAULT_BOLD else Typeface.DEFAULT
+            drawText(c, t, k.rect.centerX(), k.rect.centerY(), dp(16.5f) * font, theme.text, k.rect.width() - dp(10f))
+            textPaint.typeface = Typeface.DEFAULT
+        }
+        keyPaint.color = theme.subText
+        for (i in 1..2) {
+            val x = sugKeys[i].rect.left
+            val r = sugKeys[i].rect
+            c.drawRect(x - dp(0.5f), r.top + r.height() * 0.28f, x + dp(0.5f), r.bottom - r.height() * 0.28f, keyPaint)
+        }
     }
 
     private fun withAlpha(color: Int, a: Int) = (color and 0x00FFFFFF) or (a shl 24)
@@ -696,6 +747,10 @@ class KeyboardView(context: Context, private val listener: Listener) : View(cont
 
     private fun keyAt(x: Float, y: Float): Key? {
         if (y < headroomPx) return null
+        if (showStrip && y < headroomPx + sugH) {
+            for (k in sugKeys) if (x < k.rect.right) return k
+            return sugKeys[2]
+        }
         if (y >= headroomPx + contentH) {
             if (globeKey.rect.contains(x, y)) return globeKey
             if (cfg.showMic && micKey.rect.contains(x, y)) return micKey
@@ -797,6 +852,12 @@ class KeyboardView(context: Context, private val listener: Listener) : View(cont
             return
         }
         if (t.fromMode || k?.type == KT.CHAR) {
+            if (!t.fromMode && k != null) {
+                val dx = x - t.downX
+                val dy = y - t.downY
+                val lim = k.rect.width() * 0.6f
+                if (dx * dx + dy * dy < lim * lim) return
+            }
             val nk = keyAt(x, y)
             if (nk != null && nk !== k && nk.type == KT.CHAR) {
                 cancelLong(t)
@@ -832,6 +893,10 @@ class KeyboardView(context: Context, private val listener: Listener) : View(cont
             }
             KT.RETURN -> listener.onReturn()
             KT.EMOJI -> listener.onEmoji()
+            KT.SUGGEST -> {
+                val i = k.label.toInt()
+                if ((sugTexts.getOrNull(i) ?: "").isNotEmpty()) listener.onSuggestion(i)
+            }
             KT.MIC -> listener.onMic()
             KT.GLOBE -> if (!t.longFired) toggleLang()
             else -> {}

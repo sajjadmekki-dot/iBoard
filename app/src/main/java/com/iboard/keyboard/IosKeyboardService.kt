@@ -4,6 +4,9 @@ import android.content.SharedPreferences
 import android.content.res.Configuration
 import android.inputmethodservice.InputMethodService
 import android.os.Build
+import android.os.Handler
+import android.os.Looper
+import java.util.concurrent.Executors
 import android.text.InputType
 import android.view.KeyEvent
 import android.view.View
@@ -20,19 +23,35 @@ class IosKeyboardService : InputMethodService(), KeyboardView.Listener, EmojiVie
     private var kb: KeyboardView? = null
     private var emojiView: EmojiView? = null
 
+    // ---- smart typing ----
+    private lateinit var engine: SmartEngine
+    private val exec = Executors.newSingleThreadExecutor()
+    private val main = Handler(Looper.getMainLooper())
+    @Volatile private var gen = 0
+    private var current: Suggestions? = null
+    private var smartField = true
+    private var lastCorrection: Pair<String, String>? = null // original → corrected (+space)
+    private var autoSpace = false
+    private val punct = setOf(".", ",", "?", "!", ";", ":", "،", "؟", "؛")
+
     // Settings change → keyboard updates live (same process as the settings screen)
     private val prefListener = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
-        if (key != Prefs.RECENT && key != Prefs.LANG) applyConfig()
+        if (key == Prefs.RESET_LEARN) exec.execute { engine.clearLearned() }
+        else if (key != Prefs.RECENT && key != Prefs.LANG) applyConfig()
     }
 
     override fun onCreate() {
         super.onCreate()
         prefs = Prefs.get(this)
         prefs.registerOnSharedPreferenceChangeListener(prefListener)
+        engine = SmartEngine(this)
+        exec.execute { engine.load() }
     }
 
     override fun onDestroy() {
         prefs.unregisterOnSharedPreferenceChangeListener(prefListener)
+        exec.execute { engine.save() }
+        exec.shutdown()
         super.onDestroy()
     }
 
@@ -116,17 +135,28 @@ class IosKeyboardService : InputMethodService(), KeyboardView.Listener, EmojiVie
         val decimal = cls == InputType.TYPE_CLASS_NUMBER && (type and InputType.TYPE_NUMBER_FLAG_DECIMAL) != 0
         val signed = cls == InputType.TYPE_CLASS_NUMBER && (type and InputType.TYPE_NUMBER_FLAG_SIGNED) != 0
         k.setField(field, decimal, signed)
+        val pw = variation == InputType.TYPE_TEXT_VARIATION_PASSWORD ||
+            variation == InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD ||
+            variation == InputType.TYPE_TEXT_VARIATION_WEB_PASSWORD
+        smartField = field == Field.TEXT && !pw && cls == InputType.TYPE_CLASS_TEXT
+        k.setSmartField(smartField)
+        lastCorrection = null
+        autoSpace = false
+        current = null
+        k.setSuggestions(null, false)
 
         val noEnter = (info.imeOptions and EditorInfo.IME_FLAG_NO_ENTER_ACTION) != 0
         val action = info.imeOptions and EditorInfo.IME_MASK_ACTION
         k.setReturnAction(if (noEnter) EditorInfo.IME_ACTION_NONE else action)
         updateShift()
+        refreshSuggestions()
     }
 
     override fun onFinishInputView(finishingInput: Boolean) {
         super.onFinishInputView(finishingInput)
         kb?.reset()
         hideEmoji()
+        exec.execute { engine.save() }
     }
 
     override fun onUpdateSelection(
@@ -135,6 +165,7 @@ class IosKeyboardService : InputMethodService(), KeyboardView.Listener, EmojiVie
     ) {
         super.onUpdateSelection(oldSelStart, oldSelEnd, newSelStart, newSelEnd, candidatesStart, candidatesEnd)
         updateShift()
+        refreshSuggestions()
     }
 
     private fun updateShift() {
@@ -149,13 +180,108 @@ class IosKeyboardService : InputMethodService(), KeyboardView.Listener, EmojiVie
 
     // ================= KeyboardView.Listener =================
 
+    // ================= smart helpers =================
+
+    private fun smartOn() = smartField && prefs.getBoolean(Prefs.SUGGEST, true)
+    private fun autocorrectOn() = smartField && prefs.getBoolean(Prefs.AUTOCORRECT, true)
+
+    private fun isWordChar(c: Char) = c.isLetter() || c == '\'' || Typo.isHarakah(c)
+
+    /** (word being typed, previous word) — or null if there is a selection. */
+    private fun wordContext(): Pair<String, String?>? {
+        val ic = currentInputConnection ?: return null
+        val sel = ic.getSelectedText(0)
+        if (!sel.isNullOrEmpty()) return null
+        val before = ic.getTextBeforeCursor(64, 0)?.toString() ?: return null
+        var i = before.length
+        while (i > 0 && isWordChar(before[i - 1])) i--
+        val word = before.substring(i)
+        var j = i
+        while (j > 0 && before[j - 1] == ' ') j--
+        var k = j
+        while (k > 0 && isWordChar(before[k - 1])) k--
+        val prev = if (j < i && k < j) before.substring(k, j) else null
+        return word to prev
+    }
+
+    private fun refreshSuggestions() {
+        val k = kb ?: return
+        if (!smartOn()) {
+            current = null; k.setSuggestions(null, false); return
+        }
+        val ctx = wordContext()
+        if (ctx == null) {
+            current = null; k.setSuggestions(null, false); return
+        }
+        val (word, prev) = ctx
+        val g = ++gen
+        val lang = k.lang
+        val cap = k.isShifted()
+        val ac = autocorrectOn()
+        exec.execute {
+            if (g != gen) return@execute
+            val r = engine.suggest(word, prev, lang, cap)
+            main.post {
+                if (g == gen) {
+                    current = r
+                    kb?.setSuggestions(r.slots.map { it?.text ?: "" }, ac && r.autocorrect != null)
+                }
+            }
+        }
+    }
+
+    private fun learnAsync(prev: String?, word: String) {
+        if (word.isNotEmpty()) exec.execute { engine.learn(prev, word) }
+    }
+
+    /** Called before a space / punctuation: fix the word just typed (iOS autocorrect). */
+    private fun finishWord(): Boolean {
+        if (!smartField) return false
+        val ic = currentInputConnection ?: return false
+        val (word, prev) = wordContext() ?: return false
+        if (word.isEmpty()) return false
+        if (autocorrectOn()) {
+            val cached = current
+            val fix = if (cached != null && cached.word == word) cached.autocorrect else engine.autocorrect(word)
+            if (fix != null && fix != word) {
+                ic.beginBatchEdit()
+                ic.deleteSurroundingText(word.length, 0)
+                ic.commitText(fix, 1)
+                ic.endBatchEdit()
+                learnAsync(prev, fix)
+                lastCorrection = word to fix
+                return true
+            }
+        }
+        learnAsync(prev, word)
+        return false
+    }
+
+    // ================= KeyboardView.Listener =================
+
     override fun onText(text: String) {
-        currentInputConnection?.commitText(text, 1)
+        val ic = currentInputConnection ?: return
+        lastCorrection = null
+        if (text in punct) {
+            // iOS smart punctuation: "word |" + "." → "word. "
+            if (autoSpace) {
+                val b = ic.getTextBeforeCursor(1, 0)
+                if (b != null && b.toString() == " ") ic.deleteSurroundingText(1, 0)
+            } else finishWord()
+            autoSpace = false
+            ic.commitText(text, 1)
+            return
+        }
+        autoSpace = false
+        ic.commitText(text, 1)
     }
 
     override fun onSpace() {
         val ic = currentInputConnection ?: return
-        if (prefs.getBoolean(Prefs.DOUBLE_SPACE, true)) {
+        autoSpace = false
+        lastCorrection = null
+        val corrected = finishWord()
+        if (!corrected && prefs.getBoolean(Prefs.DOUBLE_SPACE, true)) {
             val before = ic.getTextBeforeCursor(2, 0)
             if (before != null && before.length == 2 && before[1] == ' ' && before[0].isLetterOrDigit()) {
                 ic.beginBatchEdit()
@@ -166,10 +292,26 @@ class IosKeyboardService : InputMethodService(), KeyboardView.Listener, EmojiVie
             }
         }
         ic.commitText(" ", 1)
+        if (corrected) lastCorrection = lastCorrection?.let { it.first to it.second + " " }
     }
 
     override fun onDelete(word: Boolean) {
         val ic = currentInputConnection ?: return
+        autoSpace = false
+        // Undo autocorrect with one backspace (like iOS)
+        val lc = lastCorrection
+        lastCorrection = null
+        if (!word && lc != null) {
+            val b = ic.getTextBeforeCursor(lc.second.length, 0)?.toString()
+            if (b == lc.second) {
+                ic.beginBatchEdit()
+                ic.deleteSurroundingText(lc.second.length, 0)
+                ic.commitText(lc.first, 1)
+                ic.endBatchEdit()
+                exec.execute { engine.keep(lc.first) }
+                return
+            }
+        }
         val sel = ic.getSelectedText(0)
         if (!sel.isNullOrEmpty()) {
             ic.commitText("", 1); return
@@ -187,8 +329,46 @@ class IosKeyboardService : InputMethodService(), KeyboardView.Listener, EmojiVie
         sendDownUpKeyEvents(KeyEvent.KEYCODE_DEL)
     }
 
+    override fun onSuggestion(index: Int) {
+        val ic = currentInputConnection ?: return
+        val r = current ?: return
+        val slot = r.slots.getOrNull(index) ?: return
+        val (word, prev) = wordContext() ?: ("" to null)
+        lastCorrection = null
+        when (slot.kind) {
+            Slot.KEEP -> {
+                ic.commitText(" ", 1)
+                exec.execute { engine.keep(slot.value) }
+                learnAsync(prev, slot.value)
+                autoSpace = true
+            }
+            Slot.REPLACE, Slot.PREDICT -> {
+                ic.beginBatchEdit()
+                if (word.isNotEmpty()) ic.deleteSurroundingText(word.length, 0)
+                ic.commitText(slot.value + " ", 1)
+                ic.endBatchEdit()
+                learnAsync(if (word.isEmpty()) prev ?: lastWordBeforeCursor() else prev, slot.value)
+                autoSpace = true
+            }
+            Slot.EMOJI -> {
+                ic.commitText(if (word.isNotEmpty()) " " + slot.value else slot.value, 1)
+                autoSpace = false
+            }
+        }
+    }
+
+    private fun lastWordBeforeCursor(): String? {
+        val b = currentInputConnection?.getTextBeforeCursor(40, 0)?.toString()?.trimEnd() ?: return null
+        var i = b.length
+        while (i > 0 && isWordChar(b[i - 1])) i--
+        return b.substring(i).ifEmpty { null }
+    }
+
     override fun onReturn() {
         val ic = currentInputConnection ?: return
+        lastCorrection = null
+        autoSpace = false
+        finishWord()
         val info = currentInputEditorInfo ?: return
         val action = info.imeOptions and EditorInfo.IME_MASK_ACTION
         val noEnter = (info.imeOptions and EditorInfo.IME_FLAG_NO_ENTER_ACTION) != 0

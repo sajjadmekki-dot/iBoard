@@ -12,6 +12,14 @@ jobs:
           distribution: temurin
           java-version: 17
       - uses: gradle/actions/setup-gradle@v4
+      - name: Download dictionaries (FrequencyWords, CC BY-SA 4.0)
+        run: |
+          mkdir -p app/src/main/assets/dict
+          B=https://raw.githubusercontent.com/hermitdave/FrequencyWords/master/content
+          for l in en ar; do
+            curl -fsSL $B/2018/$l/${l}_50k.txt -o app/src/main/assets/dict/$l.txt || curl -fsSL $B/2016/$l/${l}_50k.txt -o app/src/main/assets/dict/$l.txt
+            wc -l app/src/main/assets/dict/$l.txt; head -3 app/src/main/assets/dict/$l.txt
+          done
       - run: chmod +x gradlew && ./gradlew assembleDebug --no-daemon
       - uses: actions/upload-artifact@v4
         with:

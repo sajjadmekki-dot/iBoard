@@ -56,10 +56,13 @@ object Prefs {
     const val MIC = "show_mic"
     const val AUTOCAP = "autocap"
     const val DOUBLE_SPACE = "double_space"
+    const val SUGGEST = "suggest"
+    const val AUTOCORRECT = "autocorrect"
+    const val RESET_LEARN = "reset_learn"
     const val LANG = "lang"
     const val RECENT = "recent_emoji"
 
-    val ALL_SETTINGS = listOf(STYLE, HEIGHT, GAP, RADIUS, FONT, POPUP, LONGPRESS, HAPTIC_LEVEL, SOUND, MIC, AUTOCAP, DOUBLE_SPACE)
+    val ALL_SETTINGS = listOf(STYLE, HEIGHT, GAP, RADIUS, FONT, POPUP, LONGPRESS, HAPTIC_LEVEL, SOUND, MIC, AUTOCAP, DOUBLE_SPACE, SUGGEST, AUTOCORRECT)
 
     fun get(c: Context): SharedPreferences = c.getSharedPreferences("iboard", Context.MODE_PRIVATE)
 }
@@ -74,7 +77,8 @@ class KbConfig(
     val longPressMs: Long,
     val haptic: Int,
     val sound: Boolean,
-    val showMic: Boolean
+    val showMic: Boolean,
+    val suggest: Boolean = true
 ) {
     companion object {
         fun defaultRadius(modern: Boolean) = if (modern) 8.5f else 5.5f
@@ -89,10 +93,11 @@ class KbConfig(
                 radiusDp = if (r < 0) defaultRadius(modern) else r / 10f,
                 fontPct = p.getInt(Prefs.FONT, 100).coerceIn(60, 160),
                 popup = p.getBoolean(Prefs.POPUP, true),
-                longPressMs = p.getInt(Prefs.LONGPRESS, 300).toLong(),
+                longPressMs = p.getInt(Prefs.LONGPRESS, 450).toLong(),
                 haptic = p.getInt(Prefs.HAPTIC_LEVEL, 1),
                 sound = p.getBoolean(Prefs.SOUND, true),
-                showMic = p.getBoolean(Prefs.MIC, true)
+                showMic = p.getBoolean(Prefs.MIC, true),
+                suggest = p.getBoolean(Prefs.SUGGEST, true)
             )
         }
     }

@@ -93,13 +93,26 @@ class SetupActivity : Activity() {
         })
         root.addView(slider("حجم الحروف", Prefs.FONT, 70, 140, 100) { "$it%" })
 
+        // ---------------- الذكاء ----------------
+        root.addView(header("الكتابة الذكية"))
+        root.addView(switch("شريط الاقتراحات (مثل الآيفون)", Prefs.SUGGEST, true))
+        root.addView(switch("التصحيح التلقائي", Prefs.AUTOCORRECT, true))
+        root.addView(note("يتعلم كلماتك وأسلوبك ويقترح الكلمة الجاية. إذا صحّح كلمة وما تريدها اضغط حذف مرة وحدة ترجع كلمتك ويحفظها."))
+        root.addView(Button(this).apply {
+            text = "مسح الكلمات اللي تعلّمها"
+            setOnClickListener {
+                prefs.edit().putLong(Prefs.RESET_LEARN, System.currentTimeMillis()).apply()
+                android.widget.Toast.makeText(this@SetupActivity, "تم المسح", android.widget.Toast.LENGTH_SHORT).show()
+            }
+        })
+
         // ---------------- الحروف المنبثقة ----------------
         root.addView(header("الحروف المنبثقة"))
         root.addView(switch("إظهار فقاعة الحرف عند الضغط", Prefs.POPUP, true))
-        root.addView(slider("سرعة ظهور الحروف الإضافية (ضغطة مطولة)", Prefs.LONGPRESS, 150, 700, 300) {
+        root.addView(slider("سرعة ظهور الحروف الإضافية (ضغطة مطولة)", Prefs.LONGPRESS, 150, 800, 450) {
             "$it ms"
         })
-        root.addView(note("أقل رقم = أسرع. الآيفون تقريباً 300."))
+        root.addView(note("أقل رقم = أسرع. إذا تطلع حروف مثل أ إ بالغلط وانت تكتب، كبّر الرقم."))
 
         // ---------------- اللمس والصوت ----------------
         root.addView(header("الاهتزاز والصوت"))

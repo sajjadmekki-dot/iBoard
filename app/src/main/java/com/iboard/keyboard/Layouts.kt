@@ -6,7 +6,7 @@ enum class Lang { EN, AR }
 enum class PageType { LETTERS, NUM, SYM, NUMPAD, PHONE }
 enum class Field { TEXT, EMAIL, URL, NUMBER, PHONE, DATETIME }
 enum class Shift { OFF, ON, LOCK }
-enum class KT { CHAR, SHIFT, DELETE, TO_NUM, TO_SYM, TO_LETTERS, EMOJI, SPACE, RETURN, GLOBE, MIC, NONE }
+enum class KT { CHAR, SHIFT, DELETE, TO_NUM, TO_SYM, TO_LETTERS, EMOJI, SPACE, RETURN, GLOBE, MIC, SUGGEST, NONE }
 
 /** weight <= 0 means "fill the remaining space" (like the space bar). */
 class Key(
