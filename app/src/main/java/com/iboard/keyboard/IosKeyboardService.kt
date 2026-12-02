@@ -32,6 +32,31 @@ class IosKeyboardService : InputMethodService(), KeyboardView.Listener, EmojiVie
     private var smartField = true
     private var lastCorrection: Pair<String, String>? = null // original → corrected (+space)
     private var autoSpace = false
+    // ---- keep keyboard open when coming back to an app ----
+    private var restoreKey: String? = null
+    private var restoreTime = 0L
+
+    private fun fieldKey(info: EditorInfo?) =
+        if (info == null) null else "${info.packageName}|${info.fieldId}|${info.inputType}"
+
+    override fun onStartInput(attribute: EditorInfo?, restarting: Boolean) {
+        super.onStartInput(attribute, restarting)
+        val rk = restoreKey ?: return
+        val key = fieldKey(attribute) ?: return
+        if (attribute?.inputType == InputType.TYPE_NULL) return
+        if (rk == key && System.currentTimeMillis() - restoreTime < 60 * 60 * 1000L &&
+            prefs.getBoolean(Prefs.KEEP_OPEN, true)
+        ) {
+            restoreKey = null
+            // let the app finish attaching its field, then reopen (like iPhone)
+            main.postDelayed({ if (!isInputViewShown) requestShowSelf(0) }, 120L)
+        } else if (rk != key && attribute?.packageName?.let { rk.startsWith("$it|") } == false) {
+            // another app took the input – keep the memory for when the user comes back
+        } else {
+            restoreKey = null
+        }
+    }
+
     private val punct = setOf(".", ",", "?", "!", ";", ":", "،", "؟", "؛")
 
     // Settings change → keyboard updates live (same process as the settings screen)
@@ -153,6 +178,14 @@ class IosKeyboardService : InputMethodService(), KeyboardView.Listener, EmojiVie
     }
 
     override fun onFinishInputView(finishingInput: Boolean) {
+        // finishingInput = the app/field lost focus while the keyboard was open (e.g. user left the app).
+        // false = keyboard closed on purpose (back button / app hid it) → don't reopen later.
+        if (finishingInput) {
+            restoreKey = fieldKey(currentInputEditorInfo)
+            restoreTime = System.currentTimeMillis()
+        } else {
+            restoreKey = null
+        }
         super.onFinishInputView(finishingInput)
         kb?.reset()
         hideEmoji()

@@ -127,6 +127,7 @@ class SetupActivity : Activity() {
         root.addView(switch("حرف كبير تلقائي بأول الجملة", Prefs.AUTOCAP, true))
         root.addView(switch("مسافتين = نقطة", Prefs.DOUBLE_SPACE, true))
         root.addView(switch("إظهار زر المايك 🎤", Prefs.MIC, true))
+        root.addView(switch("يبقى الكيبورد ظاهر من ترجع للتطبيق", Prefs.KEEP_OPEN, true))
 
         root.addView(Button(this).apply {
             text = "إرجاع الإعدادات الافتراضية"

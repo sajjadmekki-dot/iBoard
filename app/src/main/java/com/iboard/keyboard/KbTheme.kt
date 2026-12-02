@@ -59,10 +59,11 @@ object Prefs {
     const val SUGGEST = "suggest"
     const val AUTOCORRECT = "autocorrect"
     const val RESET_LEARN = "reset_learn"
+    const val KEEP_OPEN = "keep_open"
     const val LANG = "lang"
     const val RECENT = "recent_emoji"
 
-    val ALL_SETTINGS = listOf(STYLE, HEIGHT, GAP, RADIUS, FONT, POPUP, LONGPRESS, HAPTIC_LEVEL, SOUND, MIC, AUTOCAP, DOUBLE_SPACE, SUGGEST, AUTOCORRECT)
+    val ALL_SETTINGS = listOf(STYLE, HEIGHT, GAP, RADIUS, FONT, POPUP, LONGPRESS, HAPTIC_LEVEL, SOUND, MIC, AUTOCAP, DOUBLE_SPACE, SUGGEST, AUTOCORRECT, KEEP_OPEN)
 
     fun get(c: Context): SharedPreferences = c.getSharedPreferences("iboard", Context.MODE_PRIVATE)
 }
