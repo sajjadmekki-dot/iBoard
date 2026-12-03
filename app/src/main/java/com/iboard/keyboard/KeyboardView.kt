@@ -57,6 +57,7 @@ class KeyboardView(context: Context, private val listener: Listener) : View(cont
     private val sugKeys = List(3) { Key(KT.SUGGEST, it.toString()) }
     private var sugTexts: List<String> = emptyList()
     private var sugStrong = false
+    private var sugWide = false
     private val modern get() = cfg.modern
     private val landscape get() = resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
     private val topPad get() = if (landscape) dp(6f) else if (modern) dp(14f) else dp(8f)
@@ -221,9 +222,10 @@ class KeyboardView(context: Context, private val listener: Listener) : View(cont
         }
     }
 
-    fun setSuggestions(texts: List<String>?, strongMiddle: Boolean) {
+    fun setSuggestions(texts: List<String>?, strongMiddle: Boolean, wide: Boolean = false) {
         sugTexts = texts ?: emptyList()
         sugStrong = strongMiddle
+        sugWide = wide
         invalidate()
     }
 
@@ -395,6 +397,22 @@ class KeyboardView(context: Context, private val listener: Listener) : View(cont
 
     private fun drawStrip(c: Canvas, pressed: Set<Key>) {
         if (sugTexts.none { it.isNotEmpty() }) return
+        if (sugWide) {
+            // one wide chip (clipboard), like a pill in the middle of the bar
+            val t = sugTexts.firstOrNull { it.isNotEmpty() } ?: return
+            val l = sugKeys[0].rect.left
+            val r = sugKeys[2].rect.right
+            val top = sugKeys[0].rect.top + dp(3f)
+            val bot = sugKeys[0].rect.bottom - dp(3f)
+            textPaint.textSize = dp(15f) * font
+            val tw = min(textPaint.measureText(t) + dp(36f), r - l)
+            val cx = (l + r) / 2f
+            tmpRect.set(cx - tw / 2f, top, cx + tw / 2f, bot)
+            keyPaint.color = if (sugKeys.any { it in pressed }) theme.keyPressed else theme.key
+            c.drawRoundRect(tmpRect, tmpRect.height() / 2f, tmpRect.height() / 2f, keyPaint)
+            drawText(c, t, cx, tmpRect.centerY(), dp(15f) * font, theme.text, tw - dp(24f))
+            return
+        }
         for (i in 0 until 3) {
             val k = sugKeys[i]
             val t = sugTexts.getOrNull(i) ?: ""
@@ -894,7 +912,7 @@ class KeyboardView(context: Context, private val listener: Listener) : View(cont
             KT.RETURN -> listener.onReturn()
             KT.EMOJI -> listener.onEmoji()
             KT.SUGGEST -> {
-                val i = k.label.toInt()
+                val i = if (sugWide) 1 else k.label.toInt()
                 if ((sugTexts.getOrNull(i) ?: "").isNotEmpty()) listener.onSuggestion(i)
             }
             KT.MIC -> listener.onMic()

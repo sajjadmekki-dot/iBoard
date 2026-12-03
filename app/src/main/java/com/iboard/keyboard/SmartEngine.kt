@@ -242,6 +242,7 @@ class Slot(val text: String, val value: String, val kind: Int) {
         const val REPLACE = 1   // replace current word
         const val PREDICT = 2   // insert next word
         const val EMOJI = 3
+        const val PASTE = 4     // paste copied text
     }
 }
 

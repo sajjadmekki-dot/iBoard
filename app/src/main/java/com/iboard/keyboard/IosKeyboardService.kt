@@ -1,5 +1,6 @@
 package com.iboard.keyboard
 
+import android.content.ClipboardManager
 import android.content.SharedPreferences
 import android.content.res.Configuration
 import android.inputmethodservice.InputMethodService
@@ -65,9 +66,35 @@ class IosKeyboardService : InputMethodService(), KeyboardView.Listener, EmojiVie
         else if (key != Prefs.RECENT && key != Prefs.LANG) applyConfig()
     }
 
+    // ---- clipboard: show "📋 paste" chip in the bar after copying (instead of the app's paste menu) ----
+    private var clipboard: ClipboardManager? = null
+    private var clipText: String? = null
+    private var clipLabel = ""
+    private var clipTime = 0L
+    private val clipListener = ClipboardManager.OnPrimaryClipChangedListener { readClip() }
+
+    private fun readClip() {
+        try {
+            val clip = clipboard?.primaryClip ?: return
+            if (clip.itemCount == 0) return
+            val text = clip.getItemAt(0).coerceToText(this)?.toString()?.takeIf { it.isNotBlank() } ?: return
+            val sensitive = clip.description?.extras?.getBoolean("android.content.extra.IS_SENSITIVE") == true
+            clipText = text
+            val one = text.replace('\n', ' ').trim()
+            clipLabel = if (sensitive) "📋 لصق" else "📋  " + (if (one.length > 22) one.take(22) + "…" else one)
+            clipTime = System.currentTimeMillis()
+            refreshSuggestions()
+        } catch (_: Exception) {
+        }
+    }
+
+    private fun clipReady() = clipText != null && System.currentTimeMillis() - clipTime < 3 * 60 * 1000L
+
     override fun onCreate() {
         super.onCreate()
         prefs = Prefs.get(this)
+        clipboard = getSystemService(ClipboardManager::class.java)
+        clipboard?.addPrimaryClipChangedListener(clipListener)
         prefs.registerOnSharedPreferenceChangeListener(prefListener)
         engine = SmartEngine(this)
         exec.execute { engine.load() }
@@ -75,6 +102,7 @@ class IosKeyboardService : InputMethodService(), KeyboardView.Listener, EmojiVie
 
     override fun onDestroy() {
         prefs.unregisterOnSharedPreferenceChangeListener(prefListener)
+        clipboard?.removePrimaryClipChangedListener(clipListener)
         exec.execute { engine.save() }
         exec.shutdown()
         super.onDestroy()
@@ -248,6 +276,13 @@ class IosKeyboardService : InputMethodService(), KeyboardView.Listener, EmojiVie
         }
         val (word, prev) = ctx
         val g = ++gen
+        val clip = clipText
+        if (word.isEmpty() && clip != null && clipReady()) {
+            val r = Suggestions("", listOf(null, Slot(clipLabel, clip, Slot.PASTE), null), null)
+            current = r
+            k.setSuggestions(listOf("", clipLabel, ""), false, wide = true)
+            return
+        }
         val lang = k.lang
         val cap = k.isShifted()
         val ac = autocorrectOn()
@@ -382,6 +417,11 @@ class IosKeyboardService : InputMethodService(), KeyboardView.Listener, EmojiVie
                 ic.endBatchEdit()
                 learnAsync(if (word.isEmpty()) prev ?: lastWordBeforeCursor() else prev, slot.value)
                 autoSpace = true
+            }
+            Slot.PASTE -> {
+                ic.commitText(slot.value, 1)
+                clipText = null // used – hide the chip
+                autoSpace = false
             }
             Slot.EMOJI -> {
                 ic.commitText(if (word.isNotEmpty()) " " + slot.value else slot.value, 1)
