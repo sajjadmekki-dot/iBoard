@@ -31,6 +31,7 @@ class IosKeyboardService : InputMethodService(), KeyboardView.Listener, EmojiVie
     @Volatile private var gen = 0
     private var current: Suggestions? = null
     private var smartField = true
+    private var textField = true // any text field (bar is shown, paste works even in passwords)
     private var lastCorrection: Pair<String, String>? = null // original → corrected (+space)
     private var autoSpace = false
     // ---- keep keyboard open when coming back to an app ----
@@ -71,6 +72,7 @@ class IosKeyboardService : InputMethodService(), KeyboardView.Listener, EmojiVie
     private var clipText: String? = null
     private var clipLabel = ""
     private var clipTime = 0L
+    private var usedClipStamp = -1L
     private val clipListener = ClipboardManager.OnPrimaryClipChangedListener { readClip() }
 
     private fun readClip() {
@@ -78,11 +80,12 @@ class IosKeyboardService : InputMethodService(), KeyboardView.Listener, EmojiVie
             val clip = clipboard?.primaryClip ?: return
             if (clip.itemCount == 0) return
             val text = clip.getItemAt(0).coerceToText(this)?.toString()?.takeIf { it.isNotBlank() } ?: return
-            val sensitive = clip.description?.extras?.getBoolean("android.content.extra.IS_SENSITIVE") == true
+            // when was it copied (works even if the keyboard wasn't running at that moment)
+            val stamp = clip.description?.timestamp ?: System.currentTimeMillis()
+            if (stamp == usedClipStamp) return
             clipText = text
-            val one = text.replace('\n', ' ').trim()
-            clipLabel = if (sensitive) "📋 لصق" else "📋  " + (if (one.length > 22) one.take(22) + "…" else one)
-            clipTime = System.currentTimeMillis()
+            clipLabel = "لصق"
+            clipTime = stamp
             refreshSuggestions()
         } catch (_: Exception) {
         }
@@ -192,11 +195,13 @@ class IosKeyboardService : InputMethodService(), KeyboardView.Listener, EmojiVie
             variation == InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD ||
             variation == InputType.TYPE_TEXT_VARIATION_WEB_PASSWORD
         smartField = field == Field.TEXT && !pw && cls == InputType.TYPE_CLASS_TEXT
-        k.setSmartField(smartField)
+        textField = cls == InputType.TYPE_CLASS_TEXT
+        k.setSmartField(textField)
         lastCorrection = null
         autoSpace = false
         current = null
         k.setSuggestions(null, false)
+        if (clipText == null) readClip()
 
         val noEnter = (info.imeOptions and EditorInfo.IME_FLAG_NO_ENTER_ACTION) != 0
         val action = info.imeOptions and EditorInfo.IME_MASK_ACTION
@@ -243,7 +248,6 @@ class IosKeyboardService : InputMethodService(), KeyboardView.Listener, EmojiVie
 
     // ================= smart helpers =================
 
-    private fun smartOn() = smartField && prefs.getBoolean(Prefs.SUGGEST, true)
     private fun autocorrectOn() = smartField && prefs.getBoolean(Prefs.AUTOCORRECT, true)
 
     private fun isWordChar(c: Char) = c.isLetter() || c == '\'' || Typo.isHarakah(c)
@@ -267,7 +271,7 @@ class IosKeyboardService : InputMethodService(), KeyboardView.Listener, EmojiVie
 
     private fun refreshSuggestions() {
         val k = kb ?: return
-        if (!smartOn()) {
+        if (!textField || !prefs.getBoolean(Prefs.SUGGEST, true)) {
             current = null; k.setSuggestions(null, false); return
         }
         val ctx = wordContext()
@@ -282,6 +286,9 @@ class IosKeyboardService : InputMethodService(), KeyboardView.Listener, EmojiVie
             current = r
             k.setSuggestions(listOf("", clipLabel, ""), false, wide = true)
             return
+        }
+        if (!smartField) {
+            current = null; k.setSuggestions(null, false); return
         }
         val lang = k.lang
         val cap = k.isShifted()
@@ -421,6 +428,7 @@ class IosKeyboardService : InputMethodService(), KeyboardView.Listener, EmojiVie
             Slot.PASTE -> {
                 ic.commitText(slot.value, 1)
                 clipText = null // used – hide the chip
+                usedClipStamp = clipTime
                 autoSpace = false
             }
             Slot.EMOJI -> {
