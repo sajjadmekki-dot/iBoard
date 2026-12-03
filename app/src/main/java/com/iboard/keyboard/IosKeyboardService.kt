@@ -18,11 +18,12 @@ import android.view.inputmethod.InputMethodManager
 import android.widget.FrameLayout
 import android.widget.Toast
 
-class IosKeyboardService : InputMethodService(), KeyboardView.Listener, EmojiView.Listener {
+class IosKeyboardService : InputMethodService(), KeyboardView.Listener, EmojiView.Listener, AiView.Host {
 
     private lateinit var prefs: SharedPreferences
     private var kb: KeyboardView? = null
     private var emojiView: EmojiView? = null
+    private var aiView: AiView? = null
 
     // ---- smart typing ----
     private lateinit var engine: SmartEngine
@@ -117,6 +118,7 @@ class IosKeyboardService : InputMethodService(), KeyboardView.Listener, EmojiVie
         kb?.applyConfig(cfg)
         kb?.setDark(dark)
         emojiView?.setStyle(dark, cfg.modern)
+        aiView?.setStyle(dark, cfg.modern)
     }
 
     private fun isDark() =
@@ -138,6 +140,12 @@ class IosKeyboardService : InputMethodService(), KeyboardView.Listener, EmojiVie
         lp.topMargin = k.headroomPx.toInt()
         root.addView(e, lp)
         e.visibility = View.GONE
+        val ai = AiView(this, this)
+        val lp2 = FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
+        lp2.topMargin = k.headroomPx.toInt()
+        root.addView(ai, lp2)
+        ai.visibility = View.GONE
+        aiView = ai
 
         root.setOnApplyWindowInsetsListener { _, insets ->
             val bottom = if (Build.VERSION.SDK_INT >= 30) {
@@ -148,6 +156,7 @@ class IosKeyboardService : InputMethodService(), KeyboardView.Listener, EmojiVie
             }
             k.setBottomInset(bottom)
             e.setPadding(0, 0, 0, bottom)
+            ai.setPadding(0, 0, 0, bottom)
             insets
         }
         kb = k
@@ -504,7 +513,62 @@ class IosKeyboardService : InputMethodService(), KeyboardView.Listener, EmojiVie
 
     private fun hideEmoji() {
         emojiView?.visibility = View.GONE
+        aiView?.visibility = View.GONE
         kb?.visibility = View.VISIBLE
+    }
+
+    // ================= ✨ AI =================
+
+    override fun onAi() {
+        val a = aiView ?: return
+        emojiView?.visibility = View.GONE
+        a.open()
+        a.visibility = View.VISIBLE
+        kb?.visibility = View.INVISIBLE
+    }
+
+    override fun aiSource(action: AiAction): AiView.AiSource? {
+        if (action.source == 1) {
+            val t = try {
+                clipboard?.primaryClip?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.coerceToText(this)?.toString()
+            } catch (_: Exception) {
+                null
+            }
+            return if (t.isNullOrBlank()) null else AiView.AiSource(t, selection = false, insert = true)
+        }
+        val ic = currentInputConnection ?: return null
+        val sel = ic.getSelectedText(0)
+        if (!sel.isNullOrEmpty()) return AiView.AiSource(sel.toString(), selection = true, insert = false)
+        val before = ic.getTextBeforeCursor(5000, 0)?.toString() ?: ""
+        val after = ic.getTextAfterCursor(5000, 0)?.toString() ?: ""
+        val all = before + after
+        if (all.isBlank()) return null
+        return AiView.AiSource(all, selection = false, insert = false)
+    }
+
+    override fun aiApply(src: AiView.AiSource, result: String) {
+        val ic = currentInputConnection ?: return
+        when {
+            src.insert -> ic.commitText(result, 1)
+            src.selection -> ic.commitText(result, 1)  // replaces the selected text
+            else -> {
+                val b = ic.getTextBeforeCursor(5000, 0)?.length ?: 0
+                val a = ic.getTextAfterCursor(5000, 0)?.length ?: 0
+                ic.beginBatchEdit()
+                ic.deleteSurroundingText(b, a)
+                ic.commitText(result, 1)
+                ic.endBatchEdit()
+            }
+        }
+        hideEmoji()
+    }
+
+    override fun aiClose() = hideEmoji()
+
+    override fun aiOpenSettings() {
+        val i = android.content.Intent(this, SetupActivity::class.java)
+        i.addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+        startActivity(i)
     }
 
     override fun onMic() {

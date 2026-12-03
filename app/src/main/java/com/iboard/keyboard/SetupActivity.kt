@@ -92,6 +92,14 @@ class SetupActivity : Activity() {
             "%.1f".format(it / 10f)
         })
         root.addView(slider("حجم الحروف", Prefs.FONT, 70, 140, 100) { "$it%" })
+        root.addView(slider("مكان الكيبورد (صعود / نزول)", Prefs.OFFSET, -40, 120, 0) {
+            when {
+                it > 0 -> "أعلى $it"
+                it < 0 -> "أنزل ${-it}"
+                else -> "الافتراضي"
+            }
+        })
+        root.addView(note("يحرّك الكيبورد لفوك أو لجوه بدون ما يتغيّر حجم الأزرار. إذا نزّلته هواية يختفي صف 🌐 🎤."))
 
         // ---------------- الذكاء ----------------
         root.addView(header("الكتابة الذكية"))
@@ -107,6 +115,48 @@ class SetupActivity : Activity() {
                 android.widget.Toast.makeText(this@SetupActivity, "تم المسح", android.widget.Toast.LENGTH_SHORT).show()
             }
         })
+
+        // ---------------- الذكاء الاصطناعي ----------------
+        root.addView(header("الذكاء الاصطناعي ✨"))
+        root.addView(note("زر ✨ أسفل الكيبورد: تصحيح، رسمي، ودّي، اختصار، توسيع، إيموجي، ترجمة، عراقي، فصحى، «اكتب لي» (تكتب طلبك ويكتب الرسالة)، «رد على المنسوخ» (تنسخ رسالة وصلتك ويكتب الرد)، و«اسأل»."))
+        root.addView(switch("إظهار زر الذكاء ✨", Prefs.AI_BUTTON, true))
+        val provider = prefs.getString(Prefs.AI_PROVIDER, AiClient.GEMINI) ?: AiClient.GEMINI
+        root.addView(radio(
+            listOf("Google Gemini (مجاني)", "Claude (Anthropic – مدفوع)"),
+            if (provider == AiClient.CLAUDE) 1 else 0
+        ) { i ->
+            prefs.edit().putString(Prefs.AI_PROVIDER, if (i == 1) AiClient.CLAUDE else AiClient.GEMINI)
+                .putString(Prefs.AI_MODEL, "").apply()
+            recreate()
+        })
+        root.addView(Button(this).apply {
+            text = if (provider == AiClient.CLAUDE) "احصل على مفتاح Claude" else "احصل على مفتاح Gemini مجاني"
+            setOnClickListener {
+                val url = if (provider == AiClient.CLAUDE) "https://console.anthropic.com/settings/keys"
+                else "https://aistudio.google.com/apikey"
+                try { startActivity(Intent(Intent.ACTION_VIEW, android.net.Uri.parse(url))) } catch (_: Exception) {}
+            }
+        })
+        root.addView(textInput("الصق المفتاح هنا (API key)", Prefs.AI_KEY, secret = true))
+        root.addView(textInput("الموديل (اتركه فارغ = ${AiClient.defaultModel(provider)})", Prefs.AI_MODEL, secret = false))
+        root.addView(Button(this).apply {
+            text = "جرّب الاتصال"
+            setOnClickListener { btn ->
+                (btn as Button).text = "جاري التجربة…"
+                Thread {
+                    val msg = try {
+                        "✅ يشتغل: " + AiClient.complete(prefs, "Reply with exactly: تمام", "test")
+                    } catch (e: Exception) {
+                        "❌ " + (e.message ?: "خطأ")
+                    }
+                    runOnUiThread {
+                        btn.text = "جرّب الاتصال"
+                        android.widget.Toast.makeText(this@SetupActivity, msg, android.widget.Toast.LENGTH_LONG).show()
+                    }
+                }.start()
+            }
+        })
+        root.addView(note("🔒 الكلام ما ينرسل لأي مكان إلا من تضغط زر بلوحة ✨، ويروح بس للخدمة اللي اخترتها. المفتاح محفوظ على موبايلك بس."))
 
         // ---------------- الحروف المنبثقة ----------------
         root.addView(header("الحروف المنبثقة"))
@@ -157,6 +207,23 @@ class SetupActivity : Activity() {
         ))
 
         setContentView(scroll)
+    }
+
+    private fun textInput(hint: String, key: String, secret: Boolean) = EditText(this).apply {
+        this.hint = hint
+        setText(prefs.getString(key, "") ?: "")
+        isSingleLine = true
+        textSize = 15f
+        inputType = if (secret) android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD
+        else android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
+        textDirection = View.TEXT_DIRECTION_LTR
+        addTextChangedListener(object : android.text.TextWatcher {
+            override fun beforeTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
+            override fun onTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
+            override fun afterTextChanged(s: android.text.Editable?) {
+                prefs.edit().putString(key, s?.toString()?.trim() ?: "").apply()
+            }
+        })
     }
 
     private fun header(t: String) = TextView(this).apply {

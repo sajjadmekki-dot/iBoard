@@ -44,6 +44,7 @@ class KeyboardView(context: Context, private val listener: Listener) : View(cont
         fun onGlobeLongPress()
         fun onLanguageChanged(lang: Lang)
         fun onSuggestion(index: Int)
+        fun onAi()
     }
 
     private val density = resources.displayMetrics.density
@@ -78,7 +79,10 @@ class KeyboardView(context: Context, private val listener: Listener) : View(cont
     private val letterVGap get() = if (landscape) dp(6f) else dp(11f)
     private val baseKeyH get() = if (landscape) dp(33f) else if (modern) dp(43f) else dp(42f)
     private val contentH get() = sugH + topPad + botPad + (4 * baseKeyH + 3 * letterVGap) * cfg.heightPct / 100f
-    private val stripH get() = if (landscape) dp(34f) else if (modern) dp(50f) else dp(46f)
+    private val baseStripH get() = if (landscape) dp(34f) else if (modern) dp(50f) else dp(46f)
+    /** bottom area height: the position setting moves the keys up (bigger) or down (smaller) – key size stays the same */
+    private val stripH get() = max(dp(8f), baseStripH + dp(cfg.offsetDp.toFloat()))
+    private val stripButtons get() = stripH >= dp(30f)
     private val font get() = cfg.fontPct / 100f
     private val panelR get() = if (modern) dp(26f) else 0f
     private var bottomInset = 0
@@ -100,6 +104,7 @@ class KeyboardView(context: Context, private val listener: Listener) : View(cont
     private var keys: List<Key> = page.rows.flatMap { it.keys }
     private val globeKey = Key(KT.GLOBE)
     private val micKey = Key(KT.MIC)
+    private val aiKey = Key(KT.AI)
 
     // ---------- paints ----------
     private val keyPaint = Paint(Paint.ANTI_ALIAS_FLAG)
@@ -372,8 +377,10 @@ class KeyboardView(context: Context, private val listener: Listener) : View(cont
             y += keyH + vGap
         }
         val sy = headroomPx + contentH
-        globeKey.rect.set(0f, sy, dp(62f), sy + stripH)
-        micKey.rect.set(w - dp(62f), sy, w, sy + stripH)
+        val bh = min(stripH, baseStripH)
+        globeKey.rect.set(0f, sy, dp(62f), sy + bh)
+        micKey.rect.set(w - dp(62f), sy, w, sy + bh)
+        aiKey.rect.set(w / 2f - dp(40f), sy, w / 2f + dp(40f), sy + bh)
     }
 
     // =================================================================
@@ -410,9 +417,13 @@ class KeyboardView(context: Context, private val listener: Listener) : View(cont
 
         // bottom strip: globe + mic (like iPhone)
         val gAlpha = if (globeKey in pressed) 0x66 else 0xFF
-        drawGlobe(c, globeKey.rect.centerX() - dp(2f), globeKey.rect.centerY() - dp(3f), withAlpha(theme.icon, gAlpha))
+        if (stripButtons) drawGlobe(c, globeKey.rect.centerX() - dp(2f), globeKey.rect.centerY() - dp(3f), withAlpha(theme.icon, gAlpha))
         val mAlpha = if (micKey in pressed) 0x66 else 0xFF
-        if (cfg.showMic) drawMic(c, micKey.rect.centerX() + dp(2f), micKey.rect.centerY() - dp(3f), withAlpha(theme.icon, mAlpha))
+        if (stripButtons && cfg.showAi) {
+            val aAlpha = if (aiKey in pressed) 0x66 else 0xFF
+            drawSparkle(c, aiKey.rect.centerX(), aiKey.rect.centerY() - dp(3f), withAlpha(theme.icon, aAlpha))
+        }
+        if (stripButtons && cfg.showMic) drawMic(c, micKey.rect.centerX() + dp(2f), micKey.rect.centerY() - dp(3f), withAlpha(theme.icon, mAlpha))
 
         val alt = touches.values.firstOrNull { it.altIndex >= 0 }
         if (alt != null) drawAlts(c, alt)
@@ -760,6 +771,25 @@ class KeyboardView(context: Context, private val listener: Listener) : View(cont
         c.drawPath(path, iconPaint)
     }
 
+    /** Galaxy-AI-like sparkle ✨ */
+    private fun drawSparkle(c: Canvas, cx: Float, cy: Float, color: Int) {
+        iconPaint.style = Paint.Style.FILL
+        iconPaint.color = color
+        fun star(x: Float, y: Float, r: Float) {
+            path.reset()
+            path.moveTo(x, y - r)
+            path.quadTo(x, y, x + r, y)
+            path.quadTo(x, y, x, y + r)
+            path.quadTo(x, y, x - r, y)
+            path.quadTo(x, y, x, y - r)
+            path.close()
+            c.drawPath(path, iconPaint)
+        }
+        star(cx - dp(1.5f), cy + dp(1.5f), dp(9.5f))
+        star(cx + dp(8f), cy - dp(7f), dp(4.2f))
+        star(cx + dp(8.5f), cy + dp(8f), dp(2.6f))
+    }
+
     private fun drawSearch(c: Canvas, cx: Float, cy: Float, color: Int) {
         stroke(color, dp(2f))
         c.drawCircle(cx - dp(2f), cy - dp(2f), dp(6.5f), iconPaint)
@@ -794,7 +824,9 @@ class KeyboardView(context: Context, private val listener: Listener) : View(cont
             return sugKeys[2]
         }
         if (y >= headroomPx + contentH) {
+            if (!stripButtons) return null
             if (globeKey.rect.contains(x, y)) return globeKey
+            if (cfg.showAi && aiKey.rect.contains(x, y)) return aiKey
             if (cfg.showMic && micKey.rect.contains(x, y)) return micKey
             return null
         }
@@ -990,6 +1022,7 @@ class KeyboardView(context: Context, private val listener: Listener) : View(cont
                 if ((sugTexts.getOrNull(i) ?: "").isNotEmpty()) listener.onSuggestion(i)
             }
             KT.MIC -> listener.onMic()
+            KT.AI -> listener.onAi()
             KT.GLOBE -> if (!t.longFired) toggleLang()
             else -> {}
         }

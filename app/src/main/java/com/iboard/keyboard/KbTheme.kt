@@ -61,12 +61,17 @@ object Prefs {
     const val RESET_LEARN = "reset_learn"
     const val KEEP_OPEN = "keep_open"
     const val TOUCH_ASSIST = "touch_assist"
+    const val OFFSET = "offset_dp"           // -40..120: move keyboard down/up without resizing keys
+    const val AI_BUTTON = "ai_button"
+    const val AI_PROVIDER = "ai_provider"
+    const val AI_KEY = "ai_key"
+    const val AI_MODEL = "ai_model"
     const val BIAS_X = "touch_bias_x"
     const val BIAS_Y = "touch_bias_y"
     const val LANG = "lang"
     const val RECENT = "recent_emoji"
 
-    val ALL_SETTINGS = listOf(STYLE, HEIGHT, GAP, RADIUS, FONT, POPUP, LONGPRESS, HAPTIC_LEVEL, SOUND, MIC, AUTOCAP, DOUBLE_SPACE, SUGGEST, AUTOCORRECT, KEEP_OPEN, TOUCH_ASSIST)
+    val ALL_SETTINGS = listOf(STYLE, HEIGHT, GAP, RADIUS, FONT, POPUP, LONGPRESS, HAPTIC_LEVEL, SOUND, MIC, AUTOCAP, DOUBLE_SPACE, SUGGEST, AUTOCORRECT, KEEP_OPEN, TOUCH_ASSIST, OFFSET, AI_BUTTON)
 
     fun get(c: Context): SharedPreferences = c.getSharedPreferences("iboard", Context.MODE_PRIVATE)
 }
@@ -83,7 +88,9 @@ class KbConfig(
     val sound: Boolean,
     val showMic: Boolean,
     val suggest: Boolean = true,
-    val touchAssist: Boolean = true
+    val touchAssist: Boolean = true,
+    val offsetDp: Int = 0,
+    val showAi: Boolean = true
 ) {
     companion object {
         fun defaultRadius(modern: Boolean) = if (modern) 8.5f else 5.5f
@@ -103,7 +110,9 @@ class KbConfig(
                 sound = p.getBoolean(Prefs.SOUND, true),
                 showMic = p.getBoolean(Prefs.MIC, true),
                 suggest = p.getBoolean(Prefs.SUGGEST, true),
-                touchAssist = p.getBoolean(Prefs.TOUCH_ASSIST, true)
+                touchAssist = p.getBoolean(Prefs.TOUCH_ASSIST, true),
+                offsetDp = p.getInt(Prefs.OFFSET, 0).coerceIn(-40, 140),
+                showAi = p.getBoolean(Prefs.AI_BUTTON, true)
             )
         }
     }
