@@ -97,6 +97,8 @@ class SetupActivity : Activity() {
         root.addView(header("الكتابة الذكية"))
         root.addView(switch("شريط الاقتراحات (مثل الآيفون)", Prefs.SUGGEST, true))
         root.addView(switch("التصحيح التلقائي", Prefs.AUTOCORRECT, true))
+        root.addView(switch("دقة الضغط الذكية (مثل الآيفون)", Prefs.TOUCH_ASSIST, true))
+        root.addView(note("يعرف الحرف اللي تقصده حتى لو ضغطت على الحافة أو بين حرفين، ويتعلم وين إصبعك يضغط عادةً."))
         root.addView(note("يتعلم كلماتك وأسلوبك ويقترح الكلمة الجاية. إذا صحّح كلمة وما تريدها اضغط حذف مرة وحدة ترجع كلمتك ويحفظها."))
         root.addView(Button(this).apply {
             text = "مسح الكلمات اللي تعلّمها"

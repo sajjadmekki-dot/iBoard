@@ -273,10 +273,11 @@ class IosKeyboardService : InputMethodService(), KeyboardView.Listener, EmojiVie
         val k = kb ?: return
         val ctx = if (textField) wordContext() else null
         if (ctx == null) {
-            current = null; k.setClipChip(false); k.setSuggestions(null, false); return
+            current = null; k.setClipChip(false); k.setSuggestions(null, false); k.setLetterPrior(null); return
         }
         val (word, prev) = ctx
         val g = ++gen
+        schedulePrior(word)
         // "لصق" chip after copying – shown until used or until the user starts typing
         val clip = clipText
         if (clip != null && clipReady()) {
@@ -305,6 +306,23 @@ class IosKeyboardService : InputMethodService(), KeyboardView.Listener, EmojiVie
                     kb?.setSuggestions(r.slots.map { it?.text ?: "" }, ac && r.autocorrect != null)
                 }
             }
+        }
+    }
+
+    @Volatile private var priorGen = 0
+
+    /** Next-letter probabilities for smart touch accuracy (works even with the suggestion bar off). */
+    private fun schedulePrior(word: String) {
+        val k = kb ?: return
+        if (!smartField || !prefs.getBoolean(Prefs.TOUCH_ASSIST, true)) {
+            k.setLetterPrior(null); return
+        }
+        val g = ++priorGen
+        val lang = k.lang
+        exec.execute {
+            if (g != priorGen) return@execute
+            val p = engine.letterPrior(word, lang)
+            main.post { if (g == priorGen) kb?.setLetterPrior(p) }
         }
     }
 

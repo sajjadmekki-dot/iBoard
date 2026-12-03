@@ -22,6 +22,7 @@ import android.view.MotionEvent
 import android.view.View
 import android.view.inputmethod.EditorInfo
 import kotlin.math.abs
+import kotlin.math.ln
 import kotlin.math.max
 import kotlin.math.min
 
@@ -59,6 +60,14 @@ class KeyboardView(context: Context, private val listener: Listener) : View(cont
     private var sugTexts: List<String> = emptyList()
     private var sugStrong = false
     private var sugWide = false
+
+    // ---- smart touch accuracy (like iPhone) ----
+    private var prior: Map<Char, Float>? = null   // next-letter likelihood, 1.0 = most likely
+    private var rowGapCur = 0f
+    private val prefsStore = Prefs.get(context)
+    private var biasX = prefsStore.getFloat(Prefs.BIAS_X, 0f)  // learned finger offset (in key sizes)
+    private var biasY = prefsStore.getFloat(Prefs.BIAS_Y, 0f)
+    private var biasSamples = 0
     private val modern get() = cfg.modern
     private val landscape get() = resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
     private val topPad get() = if (landscape) dp(6f) else if (modern) dp(14f) else dp(8f)
@@ -133,6 +142,7 @@ class KeyboardView(context: Context, private val listener: Listener) : View(cont
         var lastX = 0f
         var lastY = 0f
         var fromMode = false
+        var slid = false
         var longFired = false
         var trackpad = false
         var accX = 0f
@@ -231,6 +241,10 @@ class KeyboardView(context: Context, private val listener: Listener) : View(cont
         }
     }
 
+    fun setLetterPrior(p: Map<Char, Float>?) {
+        prior = p
+    }
+
     fun setSuggestions(texts: List<String>?, strongMiddle: Boolean, wide: Boolean = false) {
         sugTexts = texts ?: emptyList()
         sugStrong = strongMiddle
@@ -308,6 +322,7 @@ class KeyboardView(context: Context, private val listener: Listener) : View(cont
         for (i in 0 until 3) {
             sugKeys[i].rect.set(sp + i * (w - 2 * sp) / 3f, sTop, sp + (i + 1) * (w - 2 * sp) / 3f, sTop + sugH - dp(2f))
         }
+        rowGapCur = vGap
         var y = headroomPx + sugH + topPad
         for (row in p.rows) {
             val ks = row.keys
@@ -795,7 +810,52 @@ class KeyboardView(context: Context, private val listener: Listener) : View(cont
                 bestD = d; best = k
             }
         }
+        if (best != null && best.type == KT.CHAR && cfg.touchAssist && pageType == PageType.LETTERS) {
+            return smartPick(x, y, best)
+        }
         return best
+    }
+
+    /**
+     * iPhone-style hit test: every nearby letter gets a score from
+     *  (1) how close the (offset-corrected) finger is to its centre, and
+     *  (2) how likely that letter is next in the word being typed.
+     * A touch in the middle of a key always gives that key; only edge/gap touches are decided by the language.
+     */
+    private fun smartPick(x: Float, y: Float, nearest: Key): Key {
+        val px = x - biasX * nearest.rect.width()
+        val py = y - biasY * nearest.rect.height()
+        val p = prior
+        var bestK = nearest
+        var bestS = -Float.MAX_VALUE
+        for (k in keys) {
+            if (k.type != KT.CHAR || k.label.length != 1) continue
+            val dx = (px - k.rect.centerX()) / (k.rect.width() + gap)
+            val dy = (py - k.rect.centerY()) / (k.rect.height() + rowGapCur)
+            if (abs(dx) > 1.4f || abs(dy) > 1.4f) continue
+            var s = -(dx * dx / 0.32f + dy * dy / 0.36f)
+            if (p != null) {
+                val c = k.label[0].lowercaseChar()
+                val pr = (p[c] ?: 0f).coerceIn(0.03f, 1f)
+                s += 0.55f * ln(pr)
+            }
+            if (s > bestS) {
+                bestS = s; bestK = k
+            }
+        }
+        return bestK
+    }
+
+    /** Learn where this person's finger usually lands relative to the key they meant. */
+    private fun learnBias(t: Touch, k: Key) {
+        val dx = (t.downX - k.rect.centerX()) / k.rect.width()
+        val dy = (t.downY - k.rect.centerY()) / k.rect.height()
+        if (abs(dx) > 0.6f || abs(dy) > 0.6f) return
+        biasX = (biasX + 0.03f * (dx - biasX)).coerceIn(-0.3f, 0.3f)
+        biasY = (biasY + 0.03f * (dy - biasY)).coerceIn(-0.3f, 0.3f)
+        if (++biasSamples % 40 == 0) {
+            prefsStore.edit().putFloat(Prefs.BIAS_X, biasX).putFloat(Prefs.BIAS_Y, biasY).apply()
+        }
     }
 
     private fun down(id: Int, x: Float, y: Float) {
@@ -818,6 +878,7 @@ class KeyboardView(context: Context, private val listener: Listener) : View(cont
         when (k.type) {
             KT.SHIFT -> tapShift()
             KT.DELETE -> {
+                prior = null
                 listener.onDelete(false)
                 repeatTouch = t
                 repeatCount = 0
@@ -889,6 +950,7 @@ class KeyboardView(context: Context, private val listener: Listener) : View(cont
             if (nk != null && nk !== k && nk.type == KT.CHAR) {
                 cancelLong(t)
                 t.key = nk
+                t.slid = true
                 if (nk.alts.size > 1) scheduleLong(t, cfg.longPressMs)
                 invalidate()
             }
@@ -913,7 +975,10 @@ class KeyboardView(context: Context, private val listener: Listener) : View(cont
             invalidate(); return
         }
         when (k.type) {
-            KT.CHAR -> commitChar(k.output ?: k.label, t.fromMode)
+            KT.CHAR -> {
+                if (!t.fromMode && !t.slid && cfg.touchAssist && pageType == PageType.LETTERS) learnBias(t, k)
+                commitChar(k.output ?: k.label, t.fromMode)
+            }
             KT.SPACE -> {
                 listener.onSpace()
                 if (pageType == PageType.NUM || pageType == PageType.SYM) setPage(PageType.LETTERS)
@@ -932,6 +997,7 @@ class KeyboardView(context: Context, private val listener: Listener) : View(cont
     }
 
     private fun commitChar(raw: String, fromMode: Boolean) {
+        prior = null // the word changed – wait for the new prediction
         val up = raw.length == 1 && effLang == Lang.EN && pageType == PageType.LETTERS && shift != Shift.OFF
         listener.onText(if (up) raw.uppercase() else raw)
         if (shift == Shift.ON && pageType == PageType.LETTERS) shift = Shift.OFF

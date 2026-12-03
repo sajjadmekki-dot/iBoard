@@ -88,6 +88,8 @@ class WordDict {
     var score = FloatArray(0); private set
     private val index = HashMap<String, Int>()
     private var keys: Array<String> = emptyArray()
+    private var freq = DoubleArray(0)
+    private var firstLetters: HashMap<Char, Double>? = null
     private var sorted = IntArray(0)
     private var byLen: Array<IntArray> = Array(32) { IntArray(0) }
 
@@ -112,6 +114,8 @@ class WordDict {
         words = w.toTypedArray()
         val maxL = ln((f.maxOrNull() ?: 2.0).coerceAtLeast(2.0))
         score = FloatArray(words.size) { (ln(f[it].coerceAtLeast(1.0)) / maxL).toFloat() }
+        freq = DoubleArray(words.size) { f[it] }
+        firstLetters = null
         keys = Array(words.size) { Typo.key(words[it]) }
         sorted = words.indices.sortedBy { keys[it] }.toIntArray()
         val lists = Array(32) { ArrayList<Int>() }
@@ -129,6 +133,35 @@ class WordDict {
     }
 
     fun contains(w: String) = index.containsKey(w)
+
+    /** How often each letter comes next after this prefix (weighted by word frequency). */
+    fun nextLetters(prefixKey: String, arabic: Boolean): HashMap<Char, Double> {
+        if (prefixKey.isEmpty()) firstLetters?.let { return it }
+        val out = HashMap<Char, Double>()
+        var lo = 0
+        var hi = sorted.size
+        while (lo < hi) {
+            val mid = (lo + hi) ushr 1
+            if (keys[sorted[mid]] < prefixKey) lo = mid + 1 else hi = mid
+        }
+        val n = prefixKey.length
+        var i = lo
+        var scanned = 0
+        while (i < sorted.size && scanned < 60000) {
+            val idx = sorted[i]
+            val k = keys[idx]
+            if (!k.startsWith(prefixKey)) break
+            if (k.length > n) {
+                // Arabic: real letter (ة vs ه) – same length as key; English: key letter
+                val raw = words[idx]
+                val ch = if (arabic && raw.length == k.length) raw[n] else k[n]
+                out[ch] = (out[ch] ?: 0.0) + freq[idx]
+            }
+            i++; scanned++
+        }
+        if (prefixKey.isEmpty()) firstLetters = out
+        return out
+    }
 
     fun completions(prefixKey: String, limit: Int): List<Int> {
         if (prefixKey.isEmpty()) return emptyList()
@@ -205,6 +238,19 @@ class UserModel(private val file: File) {
 
     fun next(prev: String, limit: Int): List<String> =
         bi[prev]?.entries?.sortedByDescending { it.value }?.take(limit)?.map { it.key } ?: emptyList()
+
+    fun nextLetters(prefixKey: String): Map<Char, Int> {
+        val out = HashMap<Char, Int>()
+        for ((w, c) in uni) {
+            if (c < 2) continue
+            val k = Typo.key(w)
+            if (k.length > prefixKey.length && k.startsWith(prefixKey)) {
+                val ch = if (w.length == k.length) w[prefixKey.length] else k[prefixKey.length]
+                out[ch] = (out[ch] ?: 0) + c
+            }
+        }
+        return out
+    }
 
     fun withPrefix(prefixKey: String, limit: Int): List<String> =
         uni.entries.filter { it.value >= 2 && it.key.length > prefixKey.length && Typo.key(it.key).startsWith(prefixKey) }
@@ -404,4 +450,29 @@ class SmartEngine(context: Context) {
 
     @Synchronized
     fun clearLearned() = user.clear()
+
+    /**
+     * Probability of each next letter for the word being typed – used to make likely keys
+     * "bigger" (invisible), like the iPhone keyboard does.
+     */
+    @Synchronized
+    fun letterPrior(word: String, lang: Lang): Map<Char, Float>? {
+        if (!ready) return null
+        val arabic = if (word.isEmpty()) lang == Lang.AR else isArabic(word)
+        if (word.isNotEmpty() && arabic != (lang == Lang.AR)) return null
+        val d = if (arabic) ar else en
+        if (d.size == 0) return null
+        val key = Typo.key(clean(word))
+        val m = d.nextLetters(key, arabic)
+        val total0 = m.values.sum()
+        // the user's own words count strongly (names, slang, dialect)
+        val u = user.nextLetters(key)
+        val uTotal = u.values.sum().toDouble()
+        val merged = HashMap<Char, Double>()
+        if (total0 > 0) for ((c, v) in m) merged[c] = v / total0
+        if (uTotal > 0) for ((c, v) in u) merged[c] = (merged[c] ?: 0.0) + 0.6 * v / uTotal
+        if (merged.isEmpty()) return null
+        val max = merged.values.maxOrNull() ?: return null
+        return merged.mapValues { (it.value / max).toFloat() }   // 1.0 = most likely letter
+    }
 }
