@@ -53,11 +53,11 @@ object Layouts {
         "ف" to "ڤ",
         "ج" to "چ",
         "ب" to "پ",
-        "ز" to "ژ"
+        "ز" to "ژ",
+        // التشكيل: ضغطة مطولة على ذ (بدل زر التشكيل)
+        "ذ" to listOf(0x64E, 0x64F, 0x650, 0x651, 0x652, 0x64B, 0x64C, 0x64D).joinToString(" ") { it.toChar().toString() }
     )
 
-    /** زر التشكيل بجانب المسافة (مثل الآيفون) */
-    private val HARAKAT = listOf(0x64E, 0x64F, 0x650, 0x651, 0x652, 0x64C, 0x64D, 0x670).joinToString(" ") { it.toChar().toString() }
 
     private val symAlts = mapOf(
         "0" to "°",
@@ -166,7 +166,6 @@ object Layouts {
                 Key(KT.CHAR, ".com", listOf(".com", ".net", ".org", ".edu", ".io", ".iq"), weight = 0f),
                 ret
             )
-            arLetters -> listOf(mode, emoji, Key(KT.SPACE, weight = 0f), ch(0x64B.toChar().toString(), HARAKAT, fw), ret)
             else -> listOf(mode, emoji, Key(KT.SPACE, weight = 0f), ret)
         }
         return Row(keys)
