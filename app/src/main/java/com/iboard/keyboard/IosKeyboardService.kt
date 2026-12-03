@@ -271,23 +271,26 @@ class IosKeyboardService : InputMethodService(), KeyboardView.Listener, EmojiVie
 
     private fun refreshSuggestions() {
         val k = kb ?: return
-        if (!textField || !prefs.getBoolean(Prefs.SUGGEST, true)) {
-            current = null; k.setSuggestions(null, false); return
-        }
-        val ctx = wordContext()
+        val ctx = if (textField) wordContext() else null
         if (ctx == null) {
-            current = null; k.setSuggestions(null, false); return
+            current = null; k.setClipChip(false); k.setSuggestions(null, false); return
         }
         val (word, prev) = ctx
         val g = ++gen
+        // "لصق" chip after copying – shown until used or until the user starts typing
         val clip = clipText
-        if (word.isEmpty() && clip != null && clipReady()) {
-            val r = Suggestions("", listOf(null, Slot(clipLabel, clip, Slot.PASTE), null), null)
-            current = r
-            k.setSuggestions(listOf("", clipLabel, ""), false, wide = true)
-            return
+        if (clip != null && clipReady()) {
+            if (word.isEmpty()) {
+                current = Suggestions("", listOf(null, Slot(clipLabel, clip, Slot.PASTE), null), null)
+                k.setSuggestions(listOf("", clipLabel, ""), false, wide = true)
+                k.setClipChip(true)
+                return
+            }
+            clipText = null
+            usedClipStamp = clipTime
         }
-        if (!smartField) {
+        k.setClipChip(false)
+        if (!smartField || !prefs.getBoolean(Prefs.SUGGEST, true)) {
             current = null; k.setSuggestions(null, false); return
         }
         val lang = k.lang
@@ -426,6 +429,7 @@ class IosKeyboardService : InputMethodService(), KeyboardView.Listener, EmojiVie
                 autoSpace = true
             }
             Slot.PASTE -> {
+                kb?.setClipChip(false)
                 ic.commitText(slot.value, 1)
                 clipText = null // used – hide the chip
                 usedClipStamp = clipTime

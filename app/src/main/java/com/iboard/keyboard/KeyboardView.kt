@@ -52,7 +52,8 @@ class KeyboardView(context: Context, private val listener: Listener) : View(cont
     val headroomPx = dp(72f)
     private var cfg = KbConfig(true, 100, 6f, 8.5f, 100, true, 450L, 1, true, true)
     private var smartField = true
-    private val showStrip get() = cfg.suggest && smartField && !page.numpad
+    private var clipChip = false
+    private val showStrip get() = smartField && !page.numpad && (cfg.suggest || clipChip)
     private val sugH get() = if (showStrip) (if (landscape) dp(32f) else dp(40f)) else 0f
     private val sugKeys = List(3) { Key(KT.SUGGEST, it.toString()) }
     private var sugTexts: List<String> = emptyList()
@@ -219,6 +220,14 @@ class KeyboardView(context: Context, private val listener: Listener) : View(cont
     fun setSmartField(on: Boolean) {
         if (on != smartField) {
             smartField = on; requestLayout(); layoutKeys(); invalidate()
+        }
+    }
+
+    /** "لصق" after copying: shown above the keys even when the suggestion bar is turned off. */
+    fun setClipChip(on: Boolean) {
+        if (on != clipChip) {
+            clipChip = on
+            requestLayout(); layoutKeys(); invalidate()
         }
     }
 
